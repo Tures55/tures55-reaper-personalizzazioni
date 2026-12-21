@@ -1,0 +1,135 @@
+desc:Formant Shift (Phase Vocoder, no pitch/timing change)
+//tags: pitch formant timbre
+//author: riscritto il 04/12/2026 - inviluppo cepstrale come stftpitchshift (Tures55 Voice), fase originale conservata
+
+slider1:formant_semitones=0<-12,12,0.01>Formant Shift (semitones)
+slider2:quefrency_ms=4<0.5,10,0.1>Quefrency (ms, envelope/residual split)
+
+in_pin:left input
+in_pin:right input
+out_pin:left output
+out_pin:right output
+
+@init
+N = 1024;
+HOP = 256;
+HALF = N/2;
+
+// buffer FFT all'inizio della memoria (non devono attraversare un confine di 65536)
+fbuf = 0;          // 2N  spettro del segnale
+cbuf = 2*N;        // 2N  cepstrum / inviluppo
+win  = 4*N;        // N   finestra di Hann
+lmag = 5*N;        // HALF+1  log ampiezza
+lenv = 6*N;        // HALF+1  log inviluppo
+gain = 7*N;        // HALF+1  guadagno per bin
+chL_base = 8*N;    // ingresso N + uscita N
+chR_base = 10*N;
+
+i = 0;
+loop(N, win[i] = 0.5 - 0.5*cos(2*$pi*i/N); i += 1;);
+OLA_NORM = 1/1.5;  // somma di hann^2 con sovrapposizione 4x = 1.5
+
+pdc_delay = N;
+pdc_bot_ch = 0;
+pdc_top_ch = 2;
+
+function ch_init(base) instance(inb, outb, pos)
+(
+  inb = base;
+  outb = base + N;
+  pos = 0;
+  memset(inb, 0, 2*N);
+);
+
+function process_frame(inb, outb) local(k, kk, re, im, m, idx, a, fr, lo, g)
+(
+  k = 0;
+  loop(N, fbuf[2*k] = inb[k]*win[k]; fbuf[2*k+1] = 0; k += 1;);
+  fft(fbuf, N);
+  fft_permute(fbuf, N);
+
+  bypass_shift ? (
+    k = 0; loop(HALF+1, gain[k] = 1; k += 1;);
+  ) : (
+    // log ampiezza
+    k = 0;
+    loop(HALF+1,
+      re = fbuf[2*k]; im = fbuf[2*k+1];
+      m = sqrt(re*re + im*im);
+      lmag[k] = log(max(m, 0.000000001));
+      k += 1;
+    );
+    // cepstrum reale: spettro simmetrico -> ifft
+    k = 0;
+    loop(N,
+      kk = k <= HALF ? k : N-k;
+      cbuf[2*k] = lmag[kk]; cbuf[2*k+1] = 0;
+      k += 1;
+    );
+    fft_ipermute(cbuf, N);
+    ifft(cbuf, N);
+    // lifter: tiene solo le quefrenze sotto qsamp (inviluppo = timbro)
+    k = qsamp + 1;
+    loop(N - 2*qsamp - 1, cbuf[2*k] = 0; cbuf[2*k+1] = 0; k += 1;);
+    fft(cbuf, N);
+    fft_permute(cbuf, N);
+    k = 0;
+    loop(HALF+1, lenv[k] = cbuf[2*k] / N; k += 1;);
+
+    // inviluppo spostato lungo le frequenze: guadagno = env_spostato - env
+    k = 0;
+    loop(HALF+1,
+      idx = k / ratio;
+      idx >= HALF ? lo = lenv[HALF] : (
+        a = floor(idx);
+        fr = idx - a;
+        lo = lenv[a] + (lenv[a+1] - lenv[a])*fr;
+      );
+      g = lo - lenv[k];
+      g = min(max(g, -6), 3); // limiti di sicurezza
+      gain[k] = exp(g);
+      k += 1;
+    );
+  );
+
+  // applica il guadagno (simmetrico, la fase resta quella originale)
+  k = 0;
+  loop(N,
+    kk = k <= HALF ? k : N-k;
+    fbuf[2*k] *= gain[kk];
+    fbuf[2*k+1] *= gain[kk];
+    k += 1;
+  );
+  fft_ipermute(fbuf, N);
+  ifft(fbuf, N);
+  k = 0;
+  loop(N, outb[k] += fbuf[2*k] / N * win[k] * OLA_NORM; k += 1;);
+);
+
+function ch_proc(x) instance(inb, outb, pos) local(y)
+(
+  inb[N-HOP+pos] = x;
+  y = outb[pos];
+  pos += 1;
+  pos >= HOP ? (
+    memcpy(outb, outb+HOP, N-HOP);
+    memset(outb+N-HOP, 0, HOP);
+    process_frame(inb, outb);
+    memcpy(inb, inb+HOP, N-HOP);
+    pos = 0;
+  );
+  y;
+);
+
+chL.ch_init(chL_base);
+chR.ch_init(chR_base);
+
+@slider
+ratio = 2^(formant_semitones/12);
+bypass_shift = abs(formant_semitones) < 0.001;
+qsamp = floor(quefrency_ms*0.001*srate);
+qsamp = max(1, min(qsamp, HALF-2));
+
+@sample
+spl0 = chL.ch_proc(spl0);
+spl1 = chR.ch_proc(spl1);

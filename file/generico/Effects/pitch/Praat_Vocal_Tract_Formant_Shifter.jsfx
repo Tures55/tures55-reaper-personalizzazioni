@@ -1,0 +1,351 @@
+desc:Praat Vocal Tract & Formant Shifter (with Knobs)
+//tags: pitch formant vocal tract timbre praat
+
+slider1:formant_st=0<-12,12,0.1>Tratto Vocale / Formanti (st)
+slider2:pitch_st=0<-12,12,0.1>Pitch / Tonalita (st)
+slider3:quefrency_ms=3.5<0.5,10,0.1>Quefrency (ms)
+slider4:tilt_db=0<-6,6,0.1>Brillantezza (dB)
+slider5:mix=100<0,100,1>Mix Dry/Wet (%)
+slider6:out_gain=0<-18,18,0.1>Output Gain (dB)
+
+in_pin:left input
+in_pin:right input
+out_pin:left output
+out_pin:right output
+
+@init
+
+FRAMESIZE = 1024;
+HOPSIZE = 256; // 4x overlap
+NYQ = FRAMESIZE/2;
+roundtrip_gain = 1.0 / FRAMESIZE;
+expected_phase_inc = 2*$pi * HOPSIZE / FRAMESIZE;
+
+freemem = 0;
+window   = freemem; freemem += FRAMESIZE;
+fftbuf   = freemem; freemem += FRAMESIZE*2;
+cepbuf   = freemem; freemem += NYQ+1;
+mag_a    = freemem; freemem += NYQ+1;
+freq_a   = freemem; freemem += NYQ+1;
+env_a    = freemem; freemem += NYQ+1;
+envs_a   = freemem; freemem += NYQ+1;
+
+// Hann window
+i = 0;
+loop(FRAMESIZE,
+  window[i] = 0.5 - 0.5*cos(2*$pi*i/FRAMESIZE);
+  i += 1;
+);
+
+function chan_init(base)
+  local(off)
+(
+  off = 0;
+  this.hist      = base + off; off += FRAMESIZE;
+  this.histpos   = 0;
+  this.fillcnt   = 0;
+  this.outq      = base + off; off += FRAMESIZE*2;
+  this.outqpos   = 0;
+  this.lastphase = base + off; off += (NYQ+1);
+  this.sumphase  = base + off; off += (NYQ+1);
+  off;
+);
+
+chL_size = chL.chan_init(freemem); freemem += chL_size;
+chR_size = chR.chan_init(freemem); freemem += chR_size;
+
+function chan_reset()
+  local(k)
+(
+  k = 0; loop(FRAMESIZE, this.hist[k] = 0; k += 1;);
+  k = 0; loop(FRAMESIZE*2, this.outq[k] = 0; k += 1;);
+  k = 0; loop(NYQ+1, this.lastphase[k] = 0; this.sumphase[k] = 0; k += 1;);
+  this.histpos = 0;
+  this.fillcnt = 0;
+  this.outqpos = 0;
+);
+
+chL.chan_reset();
+chR.chan_reset();
+
+function update_params() (
+  distortion = 2.0 ^ (slider1 / 12.0);
+  pitch_factor = 2.0 ^ (slider2 / 12.0);
+  smoothing_hz = 500.0 / max(0.1, slider3);
+  blur_bins = max(1, floor(smoothing_hz / (srate/FRAMESIZE)));
+  tilt_val = slider4;
+  mix_wet = slider5 / 100.0;
+  mix_dry = 1.0 - mix_wet;
+  gain_linear = 10.0 ^ (slider6 / 20.0);
+);
+
+update_params();
+
+function process_frame(chbase)
+  local(k, idx, re, im, mag, ph, delta, bin_freq, inst_freq, a, b, idx0, frac, tilt_factor, wr, outidx)
+(
+  // 1. Window into fftbuf
+  k = 0;
+  loop(FRAMESIZE,
+    idx = (chbase.histpos + k) % FRAMESIZE;
+    fftbuf[k*2]   = chbase.hist[idx] * window[k];
+    fftbuf[k*2+1] = 0;
+    k += 1;
+  );
+
+  fft(fftbuf, FRAMESIZE);
+  fft_permute(fftbuf, FRAMESIZE);
+
+  // 2. Magnitude & Instantaneous Frequency Analysis
+  k = 0;
+  loop(NYQ+1,
+    re = fftbuf[k*2];
+    im = fftbuf[k*2+1];
+    mag = sqrt(re*re + im*im);
+
+    ph = atan2(im, re);
+    delta = ph - chbase.lastphase[k];
+    chbase.lastphase[k] = ph;
+    delta -= k * expected_phase_inc;
+    loop(64, delta > $pi ? delta -= 2*$pi : delta < -$pi ? delta += 2*$pi : 0;);
+
+    mag_a[k] = mag;
+    freq_a[k] = (k * expected_phase_inc + delta) / HOPSIZE;
+    k += 1;
+  );
+
+  // 3. Spectral Envelope Extraction
+  k = 0;
+  loop(NYQ+1,
+    mag = mag_a[k];
+    (mag < 1e-8) ? mag = 1e-8;
+    cepbuf[k] = log(mag);
+    k += 1;
+  );
+
+  k = 0;
+  loop(NYQ+1,
+    a = max(0, k - blur_bins);
+    b = min(NYQ, k + blur_bins);
+    idx = a;
+    frac = 0;
+    idx0 = 0;
+    loop(b - a + 1,
+      frac += cepbuf[idx];
+      idx0 += 1;
+      idx += 1;
+    );
+    env_a[k] = frac / idx0;
+    k += 1;
+  );
+
+  // 4. Formant Resampling / Warping
+  k = 0;
+  loop(NYQ+1,
+    idx = k / distortion;
+    (idx < 0) ? envs_a[k] = env_a[0] : (idx >= NYQ) ? envs_a[k] = env_a[NYQ] : (
+      idx0 = floor(idx);
+      frac = idx - idx0;
+      a = env_a[idx0];
+      b = env_a[min(idx0+1, NYQ)];
+      envs_a[k] = a + (b-a)*frac;
+    );
+    k += 1;
+  );
+
+  // 5. Residual Re-synthesis & Spectral Tilt
+  k = 0;
+  loop(NYQ+1,
+    mag = mag_a[k];
+    (mag < 1e-8) ? mag = 1e-8;
+    tilt_factor = 1.0 + (tilt_val / 6.0) * ((k / NYQ) - 0.5);
+    new_mag = exp(log(mag) - env_a[k] + envs_a[k]) * max(0.1, tilt_factor);
+    mag_a[k] = new_mag;
+    k += 1;
+  );
+
+  // 6. Decode into Output Spectrum
+  wr = fftbuf;
+  k = 0;
+  loop(NYQ+1,
+    chbase.sumphase[k] += freq_a[k] * HOPSIZE * pitch_factor;
+    ph = chbase.sumphase[k];
+    wr[0] = mag_a[k] * cos(ph);
+    wr[1] = mag_a[k] * sin(ph);
+    wr += 2;
+    k += 1;
+  );
+
+  k = NYQ+1;
+  while (k < FRAMESIZE) (
+    fftbuf[k*2] = 0;
+    fftbuf[k*2+1] = 0;
+    k += 1;
+  );
+
+  fft_ipermute(fftbuf, FRAMESIZE);
+  ifft(fftbuf, FRAMESIZE);
+
+  // 7. Overlap-Add
+  k = 0;
+  loop(FRAMESIZE,
+    outidx = (chbase.outqpos + k) % (FRAMESIZE*2);
+    chbase.outq[outidx] += (fftbuf[k*2] * roundtrip_gain) * window[k] * (2.0/3.0) / (FRAMESIZE/HOPSIZE/2);
+    k += 1;
+  );
+);
+
+function push_sample(chbase, x)
+  local(out)
+(
+  chbase.hist[chbase.histpos] = x;
+  chbase.histpos = (chbase.histpos + 1) % FRAMESIZE;
+  chbase.fillcnt += 1;
+
+  out = chbase.outq[chbase.outqpos];
+  chbase.outq[chbase.outqpos] = 0;
+  chbase.outqpos = (chbase.outqpos + 1) % (FRAMESIZE*2);
+
+  chbase.fillcnt >= HOPSIZE ? (
+    process_frame(chbase);
+    chbase.fillcnt = 0;
+  );
+
+  out;
+);
+
+@slider
+update_params();
+
+@sample
+in_L = spl0;
+in_R = spl1;
+
+out_L = push_sample(chL, in_L);
+out_R = push_sample(chR, in_R);
+
+spl0 = (in_L * mix_dry + out_L * mix_wet) * gain_linear;
+spl1 = (in_R * mix_dry + out_R * mix_wet) * gain_linear;
+
+
+@gfx 660 290
+
+// Dark Brushed Metallic Studio Background
+gfx_r = 0.10; gfx_g = 0.11; gfx_b = 0.14; gfx_a = 1.0;
+gfx_rect(0, 0, gfx_w, gfx_h);
+
+// Header Panel
+gfx_r = 0.07; gfx_g = 0.08; gfx_b = 0.10;
+gfx_rect(0, 0, gfx_w, 52);
+
+// Gold Accent Line
+gfx_r = 0.95; gfx_g = 0.70; gfx_b = 0.20;
+gfx_line(0, 51, gfx_w, 51);
+
+// Title
+gfx_r = 0.95; gfx_g = 0.75; gfx_b = 0.25;
+gfx_setfont(1, "Arial Bold", 19);
+gfx_x = 24; gfx_y = 16;
+gfx_drawstr("PRAAT VOCAL TRACT & FORMANT SHIFTER");
+
+gfx_r = 0.55; gfx_g = 0.60; gfx_b = 0.70;
+gfx_setfont(2, "Arial", 12);
+gfx_x = 480; gfx_y = 20;
+gfx_drawstr("Real-Time JSFX Engine");
+
+// Function to draw a rotary knob
+function draw_knob(knob_id, x, y, radius, value, min_val, max_val, title, unit, r_col, g_col, b_col)
+  local(norm, angle, start_ang, end_ang, ind_x, ind_y, val_str)
+(
+  norm = (value - min_val) / (max_val - min_val);
+  norm = max(0, min(1, norm));
+  
+  // Outer socket
+  gfx_r = 0.16; gfx_g = 0.18; gfx_b = 0.22;
+  gfx_circle(x, y, radius + 3, 1);
+  
+  // Knob body
+  gfx_r = 0.12; gfx_g = 0.13; gfx_b = 0.16;
+  gfx_circle(x, y, radius, 1);
+  
+  // Metallic bevel ring
+  gfx_r = 0.30; gfx_g = 0.33; gfx_b = 0.40;
+  gfx_circle(x, y, radius - 1, 0);
+  gfx_circle(x, y, radius - 2, 0);
+  
+  // LED Arc Track (Background)
+  start_ang = 0.75 * $pi;
+  max_ang = start_ang + 1.5 * $pi;
+  gfx_r = 0.20; gfx_g = 0.22; gfx_b = 0.28;
+  gfx_arc(x, y, radius + 5, start_ang, max_ang);
+  
+  // Active Colored Arc
+  end_ang = start_ang + norm * 1.5 * $pi;
+  gfx_r = r_col; gfx_g = g_col; gfx_b = b_col;
+  gfx_arc(x, y, radius + 5, start_ang, end_ang);
+  
+  // LED Indicator Dot
+  ind_x = x + cos(end_ang) * (radius - 8);
+  ind_y = y + sin(end_ang) * (radius - 8);
+  gfx_circle(ind_x, ind_y, 3.5, 1);
+  
+  // Title Label
+  gfx_r = 0.88; gfx_g = 0.90; gfx_b = 0.94;
+  gfx_setfont(3, "Arial Bold", 11);
+  val_str = #;
+  gfx_x = x - 40; gfx_y = y - radius - 24;
+  gfx_drawstr(title);
+  
+  // Value Label (colored box)
+  gfx_r = 0.08; gfx_g = 0.09; gfx_b = 0.11;
+  gfx_rect(x - 36, y + radius + 10, 72, 20, 1);
+  gfx_r = 0.25; gfx_g = 0.28; gfx_b = 0.35;
+  gfx_rect(x - 36, y + radius + 10, 72, 20, 0);
+  
+  gfx_r = r_col; gfx_g = g_col; gfx_b = b_col;
+  sprintf(val_str, "%+.1f %s", value, unit);
+  (unit == "%" || unit == "ms") ? sprintf(val_str, "%.1f %s", value, unit);
+  gfx_x = x - 30; gfx_y = y + radius + 14;
+  gfx_drawstr(val_str);
+  
+  // Mouse interaction
+  (mouse_cap & 1) ? (
+    active_knob == -1 && sqrt((mouse_x - x)^2 + (mouse_y - y)^2) <= radius + 8 ? (
+      active_knob = knob_id;
+      drag_start_y = mouse_y;
+      drag_start_val = value;
+    );
+    active_knob == knob_id ? (
+      dy = drag_start_y - mouse_y;
+      new_val = drag_start_val + dy * (max_val - min_val) / 160.0;
+      new_val = max(min_val, min(max_val, new_val));
+      knob_id == 1 ? slider1 = new_val;
+      knob_id == 2 ? slider2 = new_val;
+      knob_id == 3 ? slider3 = new_val;
+      knob_id == 4 ? slider4 = new_val;
+      knob_id == 5 ? slider5 = new_val;
+      knob_id == 6 ? slider6 = new_val;
+      update_params();
+      slider_automate(2^(knob_id-1));
+    );
+  ) : (
+    active_knob == knob_id ? active_knob = -1;
+  );
+);
+
+// Draw 6 Big Rotating Knobs
+y_pos = 150;
+rad = 28;
+
+draw_knob(1, 65,  y_pos, rad + 4, slider1, -12, 12, "FORMANTI", "st", 0.98, 0.42, 0.20);
+draw_knob(2, 175, y_pos, rad,     slider2, -12, 12, "PITCH",    "st", 0.25, 0.78, 0.98);
+draw_knob(3, 285, y_pos, rad,     slider3, 0.5, 10, "QUEFRENCY","ms", 0.95, 0.85, 0.20);
+draw_knob(4, 395, y_pos, rad,     slider4, -6,  6,  "TILT EQ",  "dB", 0.35, 0.90, 0.45);
+draw_knob(5, 505, y_pos, rad,     slider5, 0,  100, "DRY/WET",  "%",  0.80, 0.45, 0.98);
+draw_knob(6, 600, y_pos, rad,     slider6, -18, 18, "OUTPUT",   "dB", 0.95, 0.30, 0.30);
+
+// Subtext guide
+gfx_r = 0.50; gfx_g = 0.55; gfx_b = 0.65;
+gfx_setfont(4, "Arial Italic", 11);
+gfx_x = 24; gfx_y = 255;
+gfx_drawstr("Trascina le manopole in verticale: FORMANTI = Allunga/Accorcia il tratto vocale | PITCH = Cambia tonalita.");

@@ -1,0 +1,7 @@
+﻿Metti qui il file della lingua italiana di REAPER (.ReaperLangPack) e rilancia installa.bat.
+Si scarica gratis da https://www.reaper.fm/langpack/ (REAPER Stash, voce "Italian").
+Non e' incluso nel pacchetto perche' e' un lavoro di terzi senza una licenza che ne permetta la ridistribuzione.
+
+Put the Italian REAPER language file (.ReaperLangPack) here and run installa.bat again.
+Free download: https://www.reaper.fm/langpack/ (REAPER Stash, "Italian").
+It is not included because it is third-party work without a license that allows redistribution.
