@@ -82,7 +82,8 @@ local function DetectSilencesInItem(item, t_min_sec)
         if aa_dur > 0.05 then
             local srate = 1000 -- 1000 Hz = 1ms per sample
             local block_size = 1000
-            local buf_acc = reaper.new_array(block_size)
+            local nch = 2 -- entrambi i canali: con 1 solo si ascolterebbe soltanto il sinistro
+            local buf_acc = reaper.new_array(block_size * nch)
             local total_samples = math.floor(aa_dur * srate)
             local sample_pos = 0
             local step = 5 -- frame ad alta risoluzione temporale (5ms)
@@ -93,22 +94,22 @@ local function DetectSilencesInItem(item, t_min_sec)
                 local num_to_read = math.min(block_size, total_samples - sample_pos)
                 local cur_sec = sample_pos / srate
                 local cur_time = aa_start + cur_sec
-                local ok = reaper.GetAudioAccessorSamples(accessor, srate, 1, cur_time, num_to_read, buf_acc)
+                local ok = reaper.GetAudioAccessorSamples(accessor, srate, nch, cur_time, num_to_read, buf_acc)
                 if ok > 0 then
                     local tbl = buf_acc.table()
                     -- L'ultimo blocco e' piu' corto: oltre num_to_read il buffer contiene ancora
                     -- i campioni del blocco precedente, che inventavano pause dopo la fine dell'item.
-                    local t_len = math.min(#tbl, num_to_read)
+                    local t_len = math.min(#tbl, num_to_read * nch)
                     local p = 1
                     while p <= t_len do
                         local max_a = 0
-                        local end_p = math.min(t_len, p + step - 1)
+                        local end_p = math.min(t_len, p + step * nch - 1)
                         for k = p, end_p do
                             local v = math.abs(tbl[k] or 0)
                             if v > max_a then max_a = v end
                         end
                         table.insert(peaks_5ms, max_a)
-                        p = p + step
+                        p = p + step * nch
                     end
                 elseif ok == 0 then
                     local num_frames = math.floor(num_to_read / step)

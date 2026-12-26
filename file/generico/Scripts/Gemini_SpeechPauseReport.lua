@@ -164,7 +164,7 @@ local function ClearTimelineRegions()
     local cnt = reaper.CountProjectMarkers(0)
     for i = cnt - 1, 0, -1 do
         local retval, isrgn, pos, rgnend, name, markrgnidx = reaper.EnumProjectMarkers(i)
-        if retval and isrgn and name:find("^⏸") then
+        if retval and isrgn and name:find("^⏸ %-?%d+ ms") then
             reaper.DeleteProjectMarker(0, markrgnidx, isrgn)
         end
     end
@@ -437,7 +437,7 @@ local function main_gui()
     local visible_rows = math.floor((gfx.h - y - 10) / row_h)
 
     if wheel ~= 0 then
-        scroll_y = scroll_y - wheel * 3
+        scroll_y = scroll_y - math.floor(wheel / 120 * 3 + 0.5) -- uno scatto della rotella vale 120
     end
     local max_scroll = math.max(0, #pauses - visible_rows)
     scroll_y = math.max(0, math.min(max_scroll, scroll_y))

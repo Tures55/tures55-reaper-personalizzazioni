@@ -139,7 +139,7 @@ end
 
 local function GetItemMaxPeakDB(item)
     local take = reaper.GetActiveTake(item)
-    if not take or reaper.TakeIsMIDI(take) then return -150.0 end
+    if not take or reaper.TakeIsMIDI(take) then return 0.0 end -- niente audio da misurare: non e' una pausa
     local accessor = reaper.CreateTakeAudioAccessor(take)
     if not accessor then return -150.0 end
 
@@ -158,14 +158,15 @@ local function GetItemMaxPeakDB(item)
         return -150.0
     end
 
+    local nch = 2 -- entrambi i canali: con 1 solo si ascolterebbe soltanto il sinistro
     local block_size = math.min(total_samples, 2048)
-    local buf = reaper.new_array(block_size)
+    local buf = reaper.new_array(block_size * nch)
     local max_amp = 0.0
     local pos = 0
     while pos < total_samples do
         local num = math.min(block_size, total_samples - pos)
         local cur_t = s_time + (pos / srate)
-        local ok = reaper.GetAudioAccessorSamples(accessor, srate, 1, cur_t, num, buf)
+        local ok = reaper.GetAudioAccessorSamples(accessor, srate, nch, cur_t, num, buf)
         if ok > 0 then
             local tbl = buf.table()
             for i = 1, #tbl do
@@ -574,7 +575,7 @@ local function draw_btn(x, y, w, h, label, bg_col, clicked_now)
 
     local r, g, b = bg_col[1], bg_col[2], bg_col[3]
     if pressed then r, g, b = r * 0.7, g * 0.7, b * 0.7
-    elseif over then r, g, b = math.min(1, r * 1.2), math.min(1, g * 1.2), math.min(1, g * 1.2) end
+    elseif over then r, g, b = math.min(1, r * 1.2), math.min(1, g * 1.2), math.min(1, b * 1.2) end
 
     gfx.r, gfx.g, gfx.b = r, g, b
     draw_round_rect(x, y, w, h, 5, true)

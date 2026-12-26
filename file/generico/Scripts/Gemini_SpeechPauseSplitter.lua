@@ -111,7 +111,7 @@ end
 -- Scansiona il take con AudioAccessor a 2000Hz (risoluzione 0.5ms) e calcola il picco massimo in dBFS
 local function GetItemMaxPeakDB(item)
     local take = reaper.GetActiveTake(item)
-    if not take or reaper.TakeIsMIDI(take) then return -150.0 end
+    if not take or reaper.TakeIsMIDI(take) then return 0.0 end -- niente audio da misurare: non e' una pausa
     local accessor = reaper.CreateTakeAudioAccessor(take)
     if not accessor then return -150.0 end
 
@@ -130,14 +130,15 @@ local function GetItemMaxPeakDB(item)
         return -150.0
     end
 
+    local nch = 2 -- entrambi i canali: con 1 solo si ascolterebbe soltanto il sinistro
     local block_size = math.min(total_samples, 2048)
-    local buf = reaper.new_array(block_size)
+    local buf = reaper.new_array(block_size * nch)
     local max_amp = 0.0
     local pos = 0
     while pos < total_samples do
         local num = math.min(block_size, total_samples - pos)
         local cur_t = s_time + (pos / srate)
-        local ok = reaper.GetAudioAccessorSamples(accessor, srate, 1, cur_t, num, buf)
+        local ok = reaper.GetAudioAccessorSamples(accessor, srate, nch, cur_t, num, buf)
         if ok > 0 then
             local tbl = buf.table()
             for i = 1, #tbl do
