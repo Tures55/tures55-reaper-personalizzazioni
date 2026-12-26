@@ -31,6 +31,15 @@ local function load_rect(name)
   return tonumber(x), tonumber(y), tonumber(w), tonumber(h)
 end
 
+-- Se la posizione salvata sta su un monitor che ora non c'e', riporta la finestra
+-- sullo schermo piu' vicino: altrimenti il plugin si aprirebbe dove non si vede.
+local function on_screen(x, y, w, h)
+  local l, t, r, b = reaper.my_getViewport(x, y, x + w, y + h, x, y, x + w, y + h, true)
+  if x + w < l + 40 or x > r - 40 then x = math.max(l, math.min(x, r - w)) end
+  if y < t - 10 or y > b - 40 then y = math.max(t, math.min(y, b - h)) end
+  return math.floor(x), math.floor(y)
+end
+
 local function each_floating_fx(fn)
   -- FX sulle tracce (incluso master)
   local track_count = reaper.CountTracks(0)
@@ -87,6 +96,7 @@ local function tick()
         entry = {name = name, x = x1, y = y1, w = w, h = h, settle = 0}
         known[key] = entry
         if sx then
+          sx, sy = on_screen(sx, sy, sw, sh)
           reaper.JS_Window_SetPosition(hwnd, sx, sy, sw, sh)
           entry.x, entry.y, entry.w, entry.h = sx, sy, sw, sh
           entry.settle = SETTLE_TICKS

@@ -184,7 +184,7 @@ local buttons = {
     { col = 1, row = 4, label = "ALL", action = select_all, active = true, tooltip = "Tutte le clip del progetto" },
 
     -- Colonna 2 (4 bottoni): solo la traccia indicata
-    { col = 2, row = 1, label = "P-WORD", action = run_pause_adjuster, active = true, tooltip = "Pause: accorcia/allunga i silenzi\nsecondo quanto durano (non legge\nil testo). Clip o traccia selezionata." },
+    { col = 2, row = 1, label = "P-WORD", action = run_pause_adjuster, active = true, tooltip = "Pause: accorcia/allunga i silenzi\nsecondo quanto durano (non legge\nil testo). Seleziona prima una clip." },
     { col = 2, row = 2, label = "LEFT", action = select_left_track, active = true, tooltip = "Solo la traccia selezionata: le clip che iniziano prima del cursore" },
     { col = 2, row = 3, label = "RIGHT", action = select_right_track, active = true, tooltip = "Solo la traccia selezionata: le clip che iniziano dal cursore in poi" },
     { col = 2, row = 4, label = "+", action = nil, active = false },

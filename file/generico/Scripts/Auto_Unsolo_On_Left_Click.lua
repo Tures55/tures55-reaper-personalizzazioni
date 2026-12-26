@@ -1,9 +1,13 @@
 -- Auto_Unsolo_On_Left_Click.lua
 -- Script in background per REAPER: Disattiva automaticamente il Solo quando si clicca col tasto sinistro
 
+-- Senza js_ReaScriptAPI il clic non si puo' leggere: uscire subito, altrimenti l'errore
+-- fermerebbe anche il resto di __startup.lua, che esegue questo script.
+if not reaper.JS_Mouse_GetState then return end
+
 local prev_mouse_state = 0
 
-function loop()
+local function loop()
     -- JS_Mouse_GetState(1): 1 indica che il Tasto Sinistro del mouse è premuto
     local mouse_state = reaper.JS_Mouse_GetState(1)
     
