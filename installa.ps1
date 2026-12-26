@@ -19,6 +19,9 @@ $ErrorActionPreference = 'Stop'
 $QUI = $PSScriptRoot
 $utf8 = New-Object Text.UTF8Encoding($false)
 $ora = Get-Date -Format 'yyyyMMdd_HHmmss'
+# percorso completo e senza barra finale: con uno relativo o con le «/» il controllo di REAPER aperto
+# non lo riconosceva e i file .ini finivano altrove
+$Risorse = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Risorse).TrimEnd('\')
 $COPIE = Join-Path $Risorse "Copie personalizzazioni\$ora"
 
 function Scrivi-Riga([string]$t, [string]$colore = 'Gray') { Write-Host $t -ForegroundColor $colore }
@@ -64,7 +67,7 @@ function Ini-Sezione($sez, [string]$nome, [switch]$Crea) {
 }
 function Ini-Imposta($s, [string]$chiave, [string]$valore) {
     for ($i = 0; $i -lt $s.Righe.Count; $i++) {
-        if ($s.Righe[$i] -like "$chiave=*" -and ($s.Righe[$i].Substring(0, $chiave.Length) -ieq $chiave)) { $s.Righe[$i] = "$chiave=$valore"; return }
+        if ($s.Righe[$i].StartsWith("$chiave=", [StringComparison]::OrdinalIgnoreCase)) { $s.Righe[$i] = "$chiave=$valore"; return }
     }
     $s.Righe.Add("$chiave=$valore")
 }
@@ -164,7 +167,12 @@ function Unisci-Avvio([string]$gruppo) {
     $inizio = "-- >>> personalizzazioni: $gruppo (non modificare a mano fra queste due righe)"
     $fine = "-- <<< personalizzazioni: $gruppo"
     $out = New-Object Collections.Generic.List[string]; $salta = $false
-    foreach ($r in (Leggi $file)) {
+    $prima = @(Leggi $file)
+    if ($prima -contains $inizio -and $prima -notcontains $fine) {
+        # senza la riga di chiusura si perderebbe tutto quello che viene dopo
+        Scrivi-Riga "  ! In $file manca la riga «$fine»: rimettila a mano e rilancia. File non toccato." Yellow; return
+    }
+    foreach ($r in $prima) {
         if ($r -eq $inizio) { $salta = $true; continue }
         if ($r -eq $fine) { $salta = $false; continue }
         if (-not $salta) { $out.Add($r) }
@@ -178,8 +186,8 @@ function Unisci-Avvio([string]$gruppo) {
 # ---------- copia dei file ----------
 function Copia-Gruppo([string]$gruppo) {
     $base = Join-Path $QUI "file\$gruppo"
-    if (-not (Test-Path $base)) { return }
-    Get-ChildItem $base -Recurse -File | ForEach-Object {
+    if (-not (Test-Path -LiteralPath $base)) { return }
+    Get-ChildItem -LiteralPath $base -Recurse -File | ForEach-Object {
         $rel = $_.FullName.Substring($base.Length + 1)
         if ($SenzaTema -and $rel -like 'ColorThemes\*') { return }
         $dest = Join-Path $Risorse $rel
@@ -211,9 +219,12 @@ function Installa-Estensioni {
         $locale = if ($CartellaEstensioni) { Join-Path $CartellaEstensioni $e.File } else { '' }
         if ($locale -and (Test-Path -LiteralPath $locale)) { Copy-Item -LiteralPath $locale $dest; Scrivi-Riga "  + $($e.Nome) (copiata)"; continue }
         try {
-            Invoke-WebRequest -Uri $e.Url -OutFile $dest -UseBasicParsing
+            # prima in un file provvisorio: uno scaricamento interrotto non deve sembrare un'estensione installata
+            Invoke-WebRequest -Uri $e.Url -OutFile "$dest.tmp" -UseBasicParsing
+            Move-Item -LiteralPath "$dest.tmp" $dest
             Scrivi-Riga "  + $($e.Nome) (scaricata da GitHub)"
         } catch {
+            if (Test-Path -LiteralPath "$dest.tmp") { Remove-Item -LiteralPath "$dest.tmp" }
             Scrivi-Riga "  ! $($e.Nome) non scaricata: $($_.Exception.Message)" Yellow
             Scrivi-Riga "    scaricala a mano da $($e.Url) e mettila in $up" Yellow
         }
@@ -222,18 +233,19 @@ function Installa-Estensioni {
 
 # =================================================================== via
 Scrivi-Riga "Personalizzazioni REAPER -> $Risorse" Cyan
-if (-not (Test-Path $Risorse)) {
+if (-not (Test-Path -LiteralPath $Risorse)) {
     Scrivi-Riga "La cartella $Risorse non c'e'. Avvia REAPER una volta e chiudilo, poi rilancia." Red; exit 1
 }
 # REAPER deve essere chiuso, altrimenti all'uscita riscrive i file e annulla il lavoro
 $aperti = Get-Process reaper -ErrorAction SilentlyContinue | Where-Object {
+    if (-not $_.Path) { return $true }   # aperto da amministratore: non si sa quale sia, meglio fermarsi
     $dir = Split-Path $_.Path -Parent
-    $portable = Test-Path (Join-Path $dir 'reaper.ini')
-    ($portable -and ($dir -ieq $Risorse.TrimEnd('\'))) -or (-not $portable -and ($Risorse.TrimEnd('\') -ieq "$env:APPDATA\REAPER"))
+    $portable = Test-Path -LiteralPath (Join-Path $dir 'reaper.ini')
+    ($portable -and ($dir -ieq $Risorse)) -or (-not $portable -and ($Risorse -ieq "$env:APPDATA\REAPER"))
 }
 if ($aperti) { Scrivi-Riga "REAPER e' aperto: chiudilo (salvando il progetto) e rilancia." Red; exit 1 }
 
-$voice = (-not $SenzaTures55Voice) -and (Test-Path (Join-Path $Risorse 'Scripts\Tures55 Voice\Tures55 Voice (REAPER).lua'))
+$voice = (-not $SenzaTures55Voice) -and (Test-Path -LiteralPath (Join-Path $Risorse 'Scripts\Tures55 Voice\Tures55 Voice (REAPER).lua'))
 
 Scrivi-Riga 'File:' White
 Copia-Gruppo 'generico'
@@ -256,14 +268,14 @@ $righe = Leggi $frIni
 $langNome = $null
 if (-not $SenzaLingua) {
     $lpDir = Join-Path $Risorse 'LangPack'
-    $daQui = @(Get-ChildItem (Join-Path $QUI 'lingua') -Filter *.ReaperLangPack -File -ErrorAction SilentlyContinue)
+    $daQui = @(Get-ChildItem -LiteralPath (Join-Path $QUI 'lingua') -Filter *.ReaperLangPack -File -ErrorAction SilentlyContinue)
     if ($daQui.Count) {
         New-Item -ItemType Directory -Force $lpDir | Out-Null
         $dest = Join-Path $lpDir $daQui[0].Name
         if (-not (Test-Path -LiteralPath $dest)) { Copy-Item -LiteralPath $daQui[0].FullName $dest; Scrivi-Riga "  + LangPack\$($daQui[0].Name)" }
         $langNome = $daQui[0].Name
     } else {
-        $gia = @(Get-ChildItem $lpDir -Filter *.ReaperLangPack -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '(?i)ital' })
+        $gia = @(Get-ChildItem -LiteralPath $lpDir -Filter *.ReaperLangPack -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '(?i)ital' })
         if ($gia.Count) { $langNome = $gia[0].Name }
     }
     if (-not $langNome) {
@@ -282,7 +294,7 @@ if ($SenzaTema) {
     $righe = $t.ToArray()
 }
 [IO.File]::WriteAllLines($tmp, [string[]]$righe, $utf8)
-$iniFile = if (Test-Path (Join-Path $Risorse 'reaper.ini')) { Join-Path $Risorse 'reaper.ini' } else { Join-Path $Risorse 'REAPER.ini' }
+$iniFile = if (Test-Path -LiteralPath (Join-Path $Risorse 'reaper.ini')) { Join-Path $Risorse 'reaper.ini' } else { Join-Path $Risorse 'REAPER.ini' }
 Unisci-Chiavi $iniFile $tmp
 Remove-Item $tmp
 Unisci-Avvio 'generico'
@@ -297,5 +309,5 @@ if ($voice) {
     Scrivi-Riga "Tures55 Voice non e' installato: salto pulsante e menu di Voice. Installa Tures55 Voice, aprilo una volta col doppiaggio REAPER, poi rilancia questo installatore." Yellow
 }
 
-if (Test-Path $COPIE) { Scrivi-Riga "Copia dei file di prima: $COPIE" DarkGray }
+if (Test-Path -LiteralPath $COPIE) { Scrivi-Riga "Copia dei file di prima: $COPIE" DarkGray }
 Scrivi-Riga 'Fatto. Apri REAPER.' Green
