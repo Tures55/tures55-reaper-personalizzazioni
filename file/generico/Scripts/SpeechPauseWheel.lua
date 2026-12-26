@@ -218,7 +218,7 @@ end
 -- Ricerca e Identificazione Gap (Sia Spazi Fisici che Silenzi su Traccia Intatta)
 -- ============================================================================
 local function GetAllGapsOnTrack(track)
-    if not track then return {} end
+    if not track or not reaper.ValidatePtr2(0, track, "MediaTrack*") then return {} end
     local num_items = reaper.CountTrackMediaItems(track)
     if num_items == 0 then return {} end
 
@@ -237,12 +237,14 @@ local function GetAllGapsOnTrack(track)
 
     -- 1. Controlla i gap fisici esistenti tra item separati
     if #items >= 2 then
+        local max_end = 0 -- fine piu' lontana finora: un item corto dentro uno lungo non apre un vuoto
         for i = 1, #items - 1 do
             local item_a = items[i]
             local item_b = items[i + 1]
             local a_pos = reaper.GetMediaItemInfo_Value(item_a, "D_POSITION")
             local a_len = reaper.GetMediaItemInfo_Value(item_a, "D_LENGTH")
-            local a_end = a_pos + a_len
+            max_end = math.max(max_end, a_pos + a_len)
+            local a_end = max_end
             local b_pos = reaper.GetMediaItemInfo_Value(item_b, "D_POSITION")
 
             if b_pos > (a_end + 0.003) then
@@ -452,6 +454,27 @@ end
 -- ============================================================================
 -- Regolazione Gap e Ripple Edit
 -- ============================================================================
+-- Sposta di delta secondi gli item che iniziano da from_pos in poi, sulla traccia della
+-- pausa oppure (ripple su tutte) su ogni traccia del progetto.
+local function MoveItemsFrom(track, from_pos, delta, all_tracks)
+    local first, last = 0, 0
+    if all_tracks then last = reaper.CountTracks(0) - 1 end
+    for t = first, last do
+        local tr = all_tracks and reaper.GetTrack(0, t) or track
+        local items_to_move = {}
+        for i = 0, reaper.CountTrackMediaItems(tr) - 1 do
+            local it = reaper.GetTrackMediaItem(tr, i)
+            local cur_p = reaper.GetMediaItemInfo_Value(it, "D_POSITION")
+            if cur_p >= (from_pos - 0.002) then
+                table.insert(items_to_move, { it = it, pos = cur_p })
+            end
+        end
+        for _, entry in ipairs(items_to_move) do
+            reaper.SetMediaItemPosition(entry.it, entry.pos + delta, false)
+        end
+    end
+end
+
 local function ApplyGapAdjustment(gap, delta_sec, ripple_all_tracks)
     if not gap or not gap.track or delta_sec == 0 then return false end
 
@@ -495,20 +518,7 @@ local function ApplyGapAdjustment(gap, delta_sec, ripple_all_tracks)
                 return false
             end
 
-            local t_cnt = reaper.CountTrackMediaItems(track)
-            local items_to_move = {}
-            for i = 0, t_cnt - 1 do
-                local it = reaper.GetTrackMediaItem(track, i)
-                if it and reaper.ValidatePtr2(0, it, "MediaItem*") then
-                    local cur_p = reaper.GetMediaItemInfo_Value(it, "D_POSITION")
-                    if cur_p >= (mid_cut - 0.002) then
-                        table.insert(items_to_move, { it = it, pos = cur_p })
-                    end
-                end
-            end
-            for _, entry in ipairs(items_to_move) do
-                reaper.SetMediaItemPosition(entry.it, entry.pos + actual_delta, false)
-            end
+            MoveItemsFrom(track, mid_cut, actual_delta, ripple_all_tracks)
             reaper.SetMediaItemInfo_Value(split_after, "D_FADEINLEN", fade_len)
             reaper.SetMediaItemInfo_Value(split_after, "C_FADEINSHAPE", 3)
 
@@ -548,20 +558,7 @@ local function ApplyGapAdjustment(gap, delta_sec, ripple_all_tracks)
             end
             reaper.DeleteTrackMediaItem(track, silence_slice)
 
-            local t_cnt = reaper.CountTrackMediaItems(track)
-            local items_to_move = {}
-            for i = 0, t_cnt - 1 do
-                local it = reaper.GetTrackMediaItem(track, i)
-                if it and reaper.ValidatePtr2(0, it, "MediaItem*") then
-                    local cur_p = reaper.GetMediaItemInfo_Value(it, "D_POSITION")
-                    if cur_p >= (cut_end - 0.002) then
-                        table.insert(items_to_move, { it = it, pos = cur_p })
-                    end
-                end
-            end
-            for _, entry in ipairs(items_to_move) do
-                reaper.SetMediaItemPosition(entry.it, entry.pos - to_remove, false)
-            end
+            MoveItemsFrom(track, cut_end, -to_remove, ripple_all_tracks)
             reaper.SetMediaItemInfo_Value(split_after, "D_FADEINLEN", fade_len)
             reaper.SetMediaItemInfo_Value(split_after, "C_FADEINSHAPE", 3)
 
@@ -637,6 +634,8 @@ local function ApplyGapAdjustment(gap, delta_sec, ripple_all_tracks)
         gap.gap_end = gap.gap_start + new_gap
     end
 
+    gap.modified = true -- c'e' qualcosa da registrare nell'Undo
+
     -- Feedback visivo su REAPER Timeline
     reaper.GetSet_LoopTimeRange(true, false, gap.gap_start, gap.gap_end, false)
     RefreshGapRazorEdits(track)
@@ -659,11 +658,6 @@ local sx = tonumber(reaper.GetExtState("SpeechPauseWheel", "win_x"))
 local sy = tonumber(reaper.GetExtState("SpeechPauseWheel", "win_y"))
 local init_x = (sx and sx > 30) and sx or 450
 local init_y = (sy and sy > 30) and sy or 120
-
--- Pulisce eventuali intercettazioni rimaste bloccate da un crash di una sessione precedente
-if reaper.JS_WindowMessage_ReleaseAll then
-    reaper.JS_WindowMessage_ReleaseAll()
-end
 
 if not reaper.JS_Mouse_GetState then
     reaper.MB(
@@ -725,6 +719,8 @@ local active_gap = nil
 local intercept_active = false
 local ripple_all = false
 local prev_mouse_l = 0
+local prev_mouse_gfx = 0   -- stato precedente del clic DENTRO il pannello
+local panel_clicked = false -- clic nel pannello in questo giro
 local last_wheel_time = 0
 local last_status_text = "Pronto: seleziona una pausa cliccando sulla timeline o usa [ ◀ Prec ] / [ Succ ▶ ]"
 local active_tooltip = nil
@@ -882,7 +878,7 @@ local function DrawExplanationPanel(tip, panel_x, panel_y, panel_w, panel_h)
     gfx.x = close_x + (close_w - cw) / 2
     gfx.y = close_y + (close_h - ch) / 2
     gfx.drawstr(c_txt)
-    if on_close and (gfx.mouse_cap & 1 == 1 and prev_mouse_l == 0) then
+    if on_close and panel_clicked then
         ToggleTooltip(nil)
         return
     end
@@ -916,10 +912,19 @@ local function DrawExplanationPanel(tip, panel_x, panel_y, panel_w, panel_h)
     end
 end
 
+-- Registra nell'Undo le modifiche fatte alla pausa attiva. Va chiamata ogni volta che si
+-- lascia una pausa (blocco, passaggio a un'altra, chiusura del pannello), altrimenti
+-- Ctrl+Z non puo' annullarle.
+local function RecordUndo()
+    if not (active_gap and active_gap.modified) then return end
+    active_gap.modified = nil
+    local diff = math.floor(active_gap.duration * 1000 + 0.5) - math.floor(active_gap.orig_duration * 1000 + 0.5)
+    reaper.Undo_OnStateChangeEx2(0, "Speech Pause Elastic Wheel: " .. (diff >= 0 and "+" .. diff or tostring(diff)) .. " ms", -1, -1)
+end
+
+-- Niente JS_WindowMessage_ReleaseAll: libera le intercettazioni di TUTTI gli script
+-- (per esempio doppio clic e tasto destro di Tures55 Voice), non solo le nostre.
 local function DisarmGap()
-    if reaper.JS_WindowMessage_ReleaseAll then
-        reaper.JS_WindowMessage_ReleaseAll()
-    end
     if intercept_active and hwnd_arrange and reaper.JS_WindowMessage_Release then
         reaper.JS_WindowMessage_Release(hwnd_arrange, "WM_MOUSEWHEEL")
         intercept_active = false
@@ -931,7 +936,7 @@ local function DisarmGap()
         local diff = final_ms - orig_ms
         local diff_str = (diff >= 0 and "+" .. diff or tostring(diff)) .. " ms"
         last_status_text = string.format("🔒 Pausa Bloccata: %d ms (%s). Modifica registrata!", final_ms, diff_str)
-        reaper.Undo_OnStateChangeEx2(0, "Speech Pause Elastic Wheel: " .. diff_str, -1, -1)
+        RecordUndo()
     end
 
     reaper.GetSet_LoopTimeRange(true, false, 0, 0, false)
@@ -979,12 +984,12 @@ local function ArmGap(gap)
 
     -- E. Tooltip al mouse (Zoom nativo della timeline SEMPRE libero)
     if reaper.TrackCtl_SetToolTip then
-        local tip = string.format("🟢 PAUSA: %d ms\n[Tasti [-15ms]/[+15ms], Frecce ←/→, o rotellina sul pannello]\n(Zoom timeline REAPER nativo al 100%%)", dur_ms)
+        local tip = string.format("🟢 PAUSA: %d ms\n[Tasti [-15ms]/[+15ms], Frecce ↓/↑, o rotellina sul pannello]\n(Zoom timeline REAPER nativo al 100%%)", dur_ms)
         local mx, my = reaper.GetMousePosition()
         reaper.TrackCtl_SetToolTip(tip, mx + 15, my + 15, true)
     end
 
-    last_status_text = string.format("🟢 SPAZIO: %d ms | Regola con [-15ms]/[+15ms], Frecce ←/→ o rotellina sul pannello", dur_ms)
+    last_status_text = string.format("🟢 SPAZIO: %d ms | Regola con [-15ms]/[+15ms], Frecce ↓/↑ o rotellina sul pannello", dur_ms)
 end
 
 local function NavigateGap(direction)
@@ -1009,14 +1014,28 @@ local function NavigateGap(direction)
 
     local target_idx = 1
     if active_gap then
-        local cur_idx = 1
+        local cur_idx = nil
         for i, g in ipairs(gaps) do
             if math.abs(g.gap_start - active_gap.gap_start) < 0.050 then
                 cur_idx = i
                 break
             end
         end
-        target_idx = cur_idx + direction
+        if cur_idx then
+            target_idx = cur_idx + direction
+        elseif direction < 0 then
+            -- La pausa appena regolata cambia inizio (o non e' piu' un vuoto): non si
+            -- ritrova nell'elenco, quindi si riparte dalla sua posizione, non dalla prima.
+            target_idx = 0
+            for i, g in ipairs(gaps) do
+                if g.gap_end <= active_gap.gap_start + 0.001 then target_idx = i end
+            end
+        else
+            target_idx = #gaps + 1
+            for i, g in ipairs(gaps) do
+                if g.gap_start >= active_gap.gap_end - 0.001 then target_idx = i break end
+            end
+        end
         if target_idx < 1 then target_idx = #gaps end
         if target_idx > #gaps then target_idx = 1 end
     else
@@ -1034,15 +1053,16 @@ local function NavigateGap(direction)
 
     local target_gap = gaps[target_idx]
     if target_gap then
+        RecordUndo()
         ArmGap(target_gap)
         -- Centra la vista sull'Arrange View senza posizionare il cursore dentro lo spazio
-        if reaper.BR_SetArrangeView and reaper.BR_GetArrangeView then
-            local start_time, end_time = reaper.BR_GetArrangeView(0, false)
+        if reaper.GetSet_ArrangeView2 then
+            local start_time, end_time = reaper.GetSet_ArrangeView2(0, false, 0, 0, 0, 0)
             local view_len = end_time - start_time
             local mid = (target_gap.gap_start + target_gap.gap_end) / 2
             local new_start = math.max(0, mid - view_len / 2)
             local new_end = new_start + view_len
-            reaper.BR_SetArrangeView(0, new_start, new_end)
+            reaper.GetSet_ArrangeView2(0, true, 0, 0, new_start, new_end)
         else
             reaper.SetEditCurPos(math.max(0, target_gap.gap_start - 0.005), true, false)
         end
@@ -1052,11 +1072,9 @@ local function NavigateGap(direction)
 end
 
 local function cleanup()
+    RecordUndo()
     ClearRazorEdits(razor_track)
     razor_track = nil
-    if reaper.JS_WindowMessage_ReleaseAll then
-        reaper.JS_WindowMessage_ReleaseAll()
-    end
     if intercept_active and hwnd_arrange and reaper.JS_WindowMessage_Release then
         reaper.JS_WindowMessage_Release(hwnd_arrange, "WM_MOUSEWHEEL")
         intercept_active = false
@@ -1065,6 +1083,8 @@ local function cleanup()
         reaper.GetSet_LoopTimeRange(true, false, 0, 0, false)
         reaper.SelectAllMediaItems(0, false)
         reaper.UpdateArrange()
+        is_armed = false -- cleanup passa due volte (chiusura e atexit)
+        active_gap = nil
     end
     local cur_x, cur_y = gfx.clienttoscreen(0, 0)
     if cur_x and cur_y and cur_x > 30 and cur_y > 30 then
@@ -1086,6 +1106,11 @@ local function main_loop()
         return
     end
 
+    -- La traccia della pausa attiva puo' essere stata eliminata: si lascia la pausa
+    if active_gap and not reaper.ValidatePtr2(0, active_gap.track, "MediaTrack*") then
+        is_armed, active_gap = false, nil
+    end
+
     -- Evidenzia sempre gli spazi della traccia attiva (Razor Edit native, nessun click richiesto)
     local desired_razor_track = (active_gap and active_gap.track) or reaper.GetSelectedTrack(0, 0)
     if desired_razor_track ~= razor_track then
@@ -1093,7 +1118,7 @@ local function main_loop()
     end
 
     -- Scorciatoie da tastiera
-    if char == 1818848259 or char == string.byte("a") or char == string.byte("A") or char == string.byte("p") then
+    if char == 1818584692 or char == string.byte("a") or char == string.byte("A") or char == string.byte("p") then
         NavigateGap(-1)
     elseif char == 1919379572 or char == string.byte("d") or char == string.byte("D") or char == string.byte("n") then
         NavigateGap(1)
@@ -1106,7 +1131,9 @@ local function main_loop()
     end
 
     local mouse_down_gfx = (gfx.mouse_cap & 1) == 1
-    local clicked_gfx = (mouse_down_gfx and prev_mouse_l == 0)
+    local clicked_gfx = (mouse_down_gfx and prev_mouse_gfx == 0)
+    prev_mouse_gfx = mouse_down_gfx and 1 or 0
+    panel_clicked = clicked_gfx
     local mouse_wheel_gfx = gfx.mouse_wheel
     gfx.mouse_wheel = 0
 
@@ -1172,9 +1199,9 @@ local function main_loop()
     if is_armed and active_gap and wheel_delta_steps ~= 0 then
         local mouse_state = reaper.JS_Mouse_GetState and reaper.JS_Mouse_GetState(12) or 0
         local step_val = 0.015
-        if (mouse_state & 8) == 8 or (gfx.mouse_cap & 4) == 4 then
+        if (mouse_state & 4) == 4 or (gfx.mouse_cap & 4) == 4 then
             step_val = 0.005 -- Fine micro-edit con Ctrl (5ms)
-        elseif (mouse_state & 4) == 4 or (gfx.mouse_cap & 8) == 8 then
+        elseif (mouse_state & 8) == 8 or (gfx.mouse_cap & 8) == 8 then
             step_val = 0.050 -- Macro adjust con Shift (50ms)
         end
 
@@ -1413,6 +1440,7 @@ local function main_loop()
                 end
             end
             if tr then
+                if is_armed then DisarmGap() end -- il taglio cambia gli item della pausa attiva
                 local n_cuts = SplitAllPausesNeutral(tr)
                 last_status_text = string.format("Separati %d spazi visivi (1.0x invariato)!", n_cuts)
             end
