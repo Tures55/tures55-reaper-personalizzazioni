@@ -56,6 +56,9 @@ local function DetectSilencesInItem(item, t_min_sec)
     if not take or reaper.TakeIsMIDI(take) then return {} end
 
     local silences = {}
+    -- I tempi dell'AudioAccessor di una take partono dall'inizio dell'item, non dal
+    -- progetto: senza sommare la posizione dell'item le pause risultano fuori posto.
+    local item_pos = reaper.GetMediaItemInfo_Value(item, "D_POSITION")
 
     -- Metodo 1: AudioAccessor (decodifica diretta 1000 Hz, risoluzione 5ms con Isteresi VAD)
     local accessor = reaper.CreateTakeAudioAccessor(take)
@@ -80,7 +83,9 @@ local function DetectSilencesInItem(item, t_min_sec)
                 local ok = reaper.GetAudioAccessorSamples(accessor, srate, 1, cur_time, num_to_read, buf_acc)
                 if ok > 0 then
                     local tbl = buf_acc.table()
-                    local t_len = #tbl
+                    -- L'ultimo blocco e' piu' corto: oltre num_to_read il buffer contiene ancora
+                    -- i campioni del blocco precedente, che inventavano pause dopo la fine dell'item.
+                    local t_len = math.min(#tbl, num_to_read)
                     local p = 1
                     while p <= t_len do
                         local max_a = 0
@@ -183,7 +188,7 @@ local function DetectSilencesInItem(item, t_min_sec)
                             local dur_sec = (silence_end_frame - silence_start_frame) * frame_sec
                             if dur_sec >= t_min_sec then
                                 table.insert(silences, {
-                                    pos_sec = aa_start + (silence_start_frame - 1) * frame_sec,
+                                    pos_sec = item_pos + aa_start + (silence_start_frame - 1) * frame_sec,
                                     duration_sec = dur_sec
                                 })
                             end
@@ -195,7 +200,7 @@ local function DetectSilencesInItem(item, t_min_sec)
                     local dur_sec = (#peaks_5ms - silence_start_frame + 1) * frame_sec
                     if dur_sec >= t_min_sec then
                         table.insert(silences, {
-                            pos_sec = aa_start + (silence_start_frame - 1) * frame_sec,
+                            pos_sec = item_pos + aa_start + (silence_start_frame - 1) * frame_sec,
                             duration_sec = dur_sec
                         })
                     end

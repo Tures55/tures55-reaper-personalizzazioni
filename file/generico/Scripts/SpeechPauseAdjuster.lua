@@ -69,6 +69,9 @@ local function DetectSilencesInItem(item, t_min_sec)
     if not take or reaper.TakeIsMIDI(take) then return {} end
 
     local silences = {}
+    -- I tempi dell'AudioAccessor di una take partono dall'inizio dell'item, non dal
+    -- progetto: senza sommare la posizione dell'item i tagli cadono nel punto sbagliato.
+    local item_pos = reaper.GetMediaItemInfo_Value(item, "D_POSITION")
 
     -- Metodo 1: AudioAccessor (decodifica diretta 1000 Hz, risoluzione 5ms con Isteresi VAD)
     local accessor = reaper.CreateTakeAudioAccessor(take)
@@ -93,7 +96,9 @@ local function DetectSilencesInItem(item, t_min_sec)
                 local ok = reaper.GetAudioAccessorSamples(accessor, srate, 1, cur_time, num_to_read, buf_acc)
                 if ok > 0 then
                     local tbl = buf_acc.table()
-                    local t_len = #tbl
+                    -- L'ultimo blocco e' piu' corto: oltre num_to_read il buffer contiene ancora
+                    -- i campioni del blocco precedente, che inventavano pause dopo la fine dell'item.
+                    local t_len = math.min(#tbl, num_to_read)
                     local p = 1
                     while p <= t_len do
                         local max_a = 0
@@ -209,7 +214,7 @@ local function DetectSilencesInItem(item, t_min_sec)
                             local dur_sec = (silence_end_frame - silence_start_frame) * frame_sec
                             if dur_sec >= t_min_sec then
                                 table.insert(silences, {
-                                    pos_sec = aa_start + (silence_start_frame - 1) * frame_sec,
+                                    pos_sec = item_pos + aa_start + (silence_start_frame - 1) * frame_sec,
                                     duration_sec = dur_sec
                                 })
                             end
@@ -221,7 +226,7 @@ local function DetectSilencesInItem(item, t_min_sec)
                     local dur_sec = (#peaks_5ms - silence_start_frame + 1) * frame_sec
                     if dur_sec >= t_min_sec then
                         table.insert(silences, {
-                            pos_sec = aa_start + (silence_start_frame - 1) * frame_sec,
+                            pos_sec = item_pos + aa_start + (silence_start_frame - 1) * frame_sec,
                             duration_sec = dur_sec
                         })
                     end
@@ -233,23 +238,24 @@ local function DetectSilencesInItem(item, t_min_sec)
     end
 
     -- Metodo 2: Fallback GetMediaItemTake_Peaks (se AudioAccessor non disponibile)
-    if #silences == 0 and reaper.GetMediaItemTake_Peaks then
-        local item_pos = reaper.GetMediaItemInfo_Value(item, "D_POSITION")
+    -- (solo in quel caso: un item senza pause e' un risultato valido, non un errore)
+    if not accessor and reaper.GetMediaItemTake_Peaks then
         local item_len = reaper.GetMediaItemInfo_Value(item, "D_LENGTH")
         local peakrate = 200
         local num_blocks = math.floor(item_len * peakrate)
         if num_blocks >= 10 and num_blocks <= 300000 then
             local buf = reaper.new_array(num_blocks * 2)
-            local ok = reaper.GetMediaItemTake_Peaks(take, peakrate, 0, 1, num_blocks, 0, buf)
+            local ok = reaper.GetMediaItemTake_Peaks(take, peakrate, item_pos, 1, num_blocks, 0, buf)
             if ok and ok > 0 then
                 local tbl = buf.table()
-                local total_b = math.floor(#tbl / 2)
+                -- Nel buffer ci sono prima tutti i massimi, poi tutti i minimi
+                local total_b = math.min(num_blocks, ok & 0xFFFFF)
                 local in_s = false
                 local s_start = 0
                 local thresh_amp = 10 ^ (-44.0 / 20.0)
                 for b = 1, total_b do
-                    local min_v = math.abs(tbl[(b - 1) * 2 + 1] or 0)
-                    local max_v = math.abs(tbl[(b - 1) * 2 + 2] or 0)
+                    local min_v = math.abs(tbl[num_blocks + b] or 0)
+                    local max_v = math.abs(tbl[b] or 0)
                     local amp = math.max(min_v, max_v)
                     if amp < thresh_amp then
                         if not in_s then
