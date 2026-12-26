@@ -9,10 +9,12 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $utf8 = New-Object Text.UTF8Encoding($false)
+$Risorse = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Risorse).TrimEnd('\')
 $kb = Join-Path $Risorse 'reaper-kb.ini'
 
 $limite = (Get-Date).AddHours(24)
-while ($Risorse.TrimEnd('\') -ieq "$env:APPDATA\REAPER" -and (Get-Process reaper -ErrorAction SilentlyContinue | Where-Object { $_.Path -notlike '*\Temp\*' })) {
+while (Get-Process reaper -ErrorAction SilentlyContinue | Where-Object {
+        ($Risorse -ieq "$env:APPDATA\REAPER" -and $_.Path -notlike '*\Temp\*') -or ($_.Path -and (Split-Path $_.Path -Parent) -ieq $Risorse) }) {
     if (-not $Aspetta) { Write-Host "REAPER e' aperto: chiudilo (salvando) e rilancia."; exit 1 }
     if ((Get-Date) -gt $limite) { Write-Host 'REAPER e'' rimasto aperto per 24 ore: rinuncio.'; exit 1 }
     Start-Sleep -Seconds 20
@@ -25,6 +27,9 @@ foreach ($r in $righe) {
     if ($r -match '^SCR\s+\S+\s+\S+\s+(\S+)\s+"[^"]*"\s+(.+)$') {
         $f = $Matches[2].Trim().Trim('"')
         $p = if ([IO.Path]::IsPathRooted($f)) { $f } else { Join-Path (Join-Path $Risorse 'Scripts') $f }
+        # disco scollegato: lo script potrebbe esserci ancora, non e' un'azione morta
+        $radice = [IO.Path]::GetPathRoot($p)
+        if ($radice -and -not (Test-Path -LiteralPath $radice)) { continue }
         if (-not (Test-Path -LiteralPath $p)) { $morti[$Matches[1]] = $f }
     }
 }

@@ -30,9 +30,6 @@ function Copia([string]$da, [string]$a) {
 
 $F = Join-Path $Pacchetto 'file'
 $C = Join-Path $Pacchetto 'config'
-if (Test-Path $F) { Remove-Item $F -Recurse -Force }
-if (Test-Path $C) { Remove-Item $C -Recurse -Force }
-
 # ---------------------------------------------------------------- 1. script generici
 $scriptGenerici = @(
     'Select_Menu_Button.lua', 'Empty_Button_Grid.lua', 'Pannello_Promemoria.lua',
@@ -42,11 +39,26 @@ $scriptGenerici = @(
     'SpeechPauseAdjuster.lua', 'SpeechPauseReport.lua', 'SpeechPauseScaler.lua', 'SpeechPauseSplitter.lua', 'SpeechPauseWheel.lua',
     'Gemini_SpeechPauseAdjuster.lua', 'Gemini_SpeechPauseReport.lua', 'Gemini_SpeechPauseScaler.lua', 'Gemini_SpeechPauseSplitter.lua'
 )
+$tema = 'Reaper Echolot Bandlab (selezione classica).ReaperThemeZip'
+$voiceCmd = '_RS55de2300841be60357542b06cd659b3f1e7032c8'
+
+# prima si controlla che in REAPER ci sia tutto, poi si cancella il pacchetto vecchio
+$servono = @($scriptGenerici | ForEach-Object { "Scripts\$_" }) + @("ColorThemes\$tema", 'Data\toolbar_icons\toolbar_render_menu_purple.png',
+    'Effects\pitch\formant_shift_phasevocoder.jsfx', 'Effects\pitch\Praat_Vocal_Tract_Formant_Shifter.jsfx',
+    'reaper-kb.ini', 'reaper-menu.ini', 'reaper-mouse.ini', 'reaper-extstate.ini', 'reaper-themeconfig.ini', 'REAPER.ini')
+$mancano = @($servono | Where-Object { -not (Test-Path -LiteralPath "$Risorse\$_") })
+if ($mancano.Count) { throw "In $Risorse mancano: $($mancano -join ', '). Pacchetto non toccato." }
+$barraOra = Sezione (Leggi "$Risorse\reaper-menu.ini") 'Main toolbar'
+if (-not ($barraOra -match "^item_\d+=$voiceCmd")) {
+    throw 'Nella barra principale di REAPER manca il pulsante di Tures55 Voice: non so dove finisce la barra generica. Pacchetto non toccato.'
+}
+if (Test-Path -LiteralPath $F) { Remove-Item -LiteralPath $F -Recurse -Force }
+if (Test-Path -LiteralPath $C) { Remove-Item -LiteralPath $C -Recurse -Force }
+
 foreach ($s in $scriptGenerici) { Copia "$Risorse\Scripts\$s" "$F\generico\Scripts\$s" }
 
 # icone, tema, effetti JSFX, lingua
 Copia "$Risorse\Data\toolbar_icons\toolbar_render_menu_purple.png" "$F\generico\Data\toolbar_icons\toolbar_render_menu_purple.png"
-$tema = 'Reaper Echolot Bandlab (selezione classica).ReaperThemeZip'
 Copia "$Risorse\ColorThemes\$tema" "$F\generico\ColorThemes\$tema"
 foreach ($j in 'formant_shift_phasevocoder.jsfx', 'Praat_Vocal_Tract_Formant_Shifter.jsfx') { Copia "$Risorse\Effects\pitch\$j" "$F\generico\Effects\pitch\$j" }
 # la lingua italiana NON va nel pacchetto: è di terzi (Giuseppe Leoni) senza licenza che ne permetta la ridistribuzione.
@@ -89,7 +101,6 @@ Scrivi "$C\tures55voice\reaper-kb.ini" $kbVoice
 $menu = Leggi "$Risorse\reaper-menu.ini"
 $barra = Sezione $menu 'Main toolbar'
 # la barra generica senza il pulsante di Tures55 Voice (e senza il separatore che lo precede)
-$voiceCmd = '_RS55de2300841be60357542b06cd659b3f1e7032c8'
 $idxVoice = ($barra | Where-Object { $_ -match "^item_(\d+)=$voiceCmd" } | ForEach-Object { [int]($_ -replace '^item_(\d+)=.*', '$1') })
 $barraGen = $barra | Where-Object {
     if ($_ -match '^(item|icon|tbf)_(\d+)=') { [int]$Matches[2] -lt ($idxVoice - 1) } else { $true }

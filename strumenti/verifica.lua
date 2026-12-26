@@ -14,7 +14,7 @@ local function controlla()
   local tema = reaper.GetLastColorThemeFile() or ""
   riga(si(tema:find("Echolot Bandlab %(selezione classica%)") ~= nil) .. "tema: " .. tema:match("[^\\/]*$"))
   local _, lingua = reaper.get_config_var_string("langpack")
-  riga(si((lingua or ""):find("italiano") ~= nil) .. "lingua: " .. tostring(lingua))
+  riga(si((lingua or ""):lower():find("ital") ~= nil) .. "lingua: " .. tostring(lingua))
   local azioni = {
     "_RSa1b2c3d4e5f678901234567890abcdef12345678", "_RS3ed1d5f233deae45b74575b6cf6d7561df2910db",
     "_RS832d0a0fb8565b2747bc562d2e6f7668a282a9b1", "_RSfc3eb0e8ba5f6904f266f7528c22a2a80a7eaf55",
