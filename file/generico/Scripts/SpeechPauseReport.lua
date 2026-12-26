@@ -381,7 +381,8 @@ local function AnalyzeSpeech()
             if gap >= t_min_sec then
                 table.insert(inter_item_gaps, { pos_sec = prev_end, duration_sec = gap })
             end
-            prev_end = start_p + len_p
+            -- Il piu' lontano: un item corto dentro uno lungo non apre un vuoto
+            prev_end = math.max(prev_end, start_p + len_p)
         end
     end
 
@@ -1264,7 +1265,8 @@ local function main_gui()
         local on_q = (gfx.mouse_x >= q_x and gfx.mouse_x <= q_x + q_w and
                       gfx.mouse_y >= q_y and gfx.mouse_y <= q_y + q_h)
 
-        local is_locked = (locked_tooltip == tip_obj)
+        -- La guida viene ricreata a ogni giro: si riconosce dal titolo, non dalla tabella
+        local is_locked = (locked_tooltip ~= nil and tip_obj ~= nil and locked_tooltip.title == tip_obj.title)
 
         gfx.r, gfx.g, gfx.b = 0.14, 0.15, 0.18
         draw_round_rect(cx, cards_y, card_w, card_h, 6, true)
@@ -1337,7 +1339,7 @@ local function main_gui()
     local on_tb = (gfx.mouse_x >= time_box_x and gfx.mouse_x <= time_box_x + time_box_w and
                    gfx.mouse_y >= time_box_y and gfx.mouse_y <= time_box_y + time_box_h)
     local tb_tip = get_tooltip_time_box(current_data)
-    local is_locked_tb = (locked_tooltip == tb_tip)
+    local is_locked_tb = (locked_tooltip ~= nil and locked_tooltip.title == tb_tip.title)
 
     gfx.r, gfx.g, gfx.b = 0.12, 0.13, 0.16
     draw_round_rect(time_box_x, time_box_y, time_box_w, time_box_h, 6, true)

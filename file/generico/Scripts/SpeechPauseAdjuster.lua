@@ -317,6 +317,15 @@ local function AdjustTrackPauses(track, t_min_ms, t_weak_ms, t_strong_ms, mult_w
         return reaper.GetMediaItemInfo_Value(a, "D_POSITION") < reaper.GetMediaItemInfo_Value(b, "D_POSITION")
     end)
 
+    -- Fine piu' lontana raggiunta dagli item fino a ciascun indice: con item sovrapposti
+    -- (uno corto dentro uno lungo) il vuoto vero parte da li', non dall'item precedente.
+    -- Si lavora da destra a sinistra, quindi questi valori restano validi fino all'uso.
+    local max_end = {}
+    for i, it in ipairs(track_items) do
+        local it_end = reaper.GetMediaItemInfo_Value(it, "D_POSITION") + reaper.GetMediaItemInfo_Value(it, "D_LENGTH")
+        max_end[i] = math.max(max_end[i - 1] or it_end, it_end)
+    end
+
     -- 2. Scansiona ogni item da destra a sinistra per rilevare e tagliare i silenzi interni
     for it_idx = #track_items, 1, -1 do
         local cur_item = track_items[it_idx]
@@ -341,7 +350,6 @@ local function AdjustTrackPauses(track, t_min_ms, t_weak_ms, t_strong_ms, mult_w
 
                 local new_gap = math.max(0.010, orig_gap * mult)
                 local delta = new_gap - orig_gap
-                total_delta_sec = total_delta_sec + delta
 
                 local p_start = s.pos_sec
                 local p_end = s.pos_sec + orig_gap
@@ -374,6 +382,8 @@ local function AdjustTrackPauses(track, t_min_ms, t_weak_ms, t_strong_ms, mult_w
                                 for _, entry in ipairs(items_to_move) do
                                     reaper.SetMediaItemPosition(entry.it, entry.pos - to_remove, false)
                                 end
+                                -- Conta il tempo tolto davvero (il margine di 70ms puo' ridurlo)
+                                total_delta_sec = total_delta_sec - to_remove
 
                                 reaper.SetMediaItemInfo_Value(split_after, "D_FADEINLEN", fade_sec)
                                 reaper.SetMediaItemInfo_Value(split_after, "C_FADEINSHAPE", 3)
@@ -402,6 +412,7 @@ local function AdjustTrackPauses(track, t_min_ms, t_weak_ms, t_strong_ms, mult_w
                             for _, entry in ipairs(items_to_move) do
                                 reaper.SetMediaItemPosition(entry.it, entry.pos + delta, false)
                             end
+                            total_delta_sec = total_delta_sec + delta
 
                             reaper.SetMediaItemInfo_Value(split_after, "D_FADEINLEN", fade_sec)
                             reaper.SetMediaItemInfo_Value(split_after, "C_FADEINSHAPE", 3)
@@ -417,8 +428,7 @@ local function AdjustTrackPauses(track, t_min_ms, t_weak_ms, t_strong_ms, mult_w
 
         -- Regola eventuale gap pre-esistente tra questo item e l'item precedente
         if it_idx > 1 then
-            local prev_it = track_items[it_idx - 1]
-            local prev_end = reaper.GetMediaItemInfo_Value(prev_it, "D_POSITION") + reaper.GetMediaItemInfo_Value(prev_it, "D_LENGTH")
+            local prev_end = max_end[it_idx - 1]
             local cur_start = reaper.GetMediaItemInfo_Value(cur_item, "D_POSITION")
             local pre_gap = cur_start - prev_end
             if pre_gap >= t_min_sec then
@@ -646,6 +656,15 @@ local function ApplyPresetValues(csv_str)
             if vals[i] then params[i].val = vals[i] end
         end
     end
+end
+
+-- Il nome del preset diventa una chiave di reaper-extstate.ini e una voce di menu:
+-- «|» lo spezzava in piu' nomi, «=» e «[» lo perdevano al riavvio, e i segni
+-- iniziali > < # ! spostavano le voci del menu (si caricava un altro preset).
+local BUILTIN_PRESETS = { ["default"] = true, ["audiolibro naturale"] = true, ["podcast dinamico"] = true, ["_list"] = true }
+local function CleanPresetName(name)
+    name = name:gsub("[|=%[%]%c]", "-"):gsub("^[%s><#!;]+", ""):gsub("%s+$", "")
+    return name
 end
 
 local function LoadPreset(name)
@@ -1270,8 +1289,13 @@ local function main_gui()
         local choice = gfx.showmenu(table.concat(menu_items, "|"))
         if choice == 1 then
             local ok, new_name = reaper.GetUserInputs("Salva Preset", 1, "Nome del Preset:,extrawidth=120", "")
-            if ok and new_name and new_name:match("%S") then
-                SavePreset(new_name:match("^%s*(.-)%s*$"))
+            new_name = ok and new_name and CleanPresetName(new_name) or ""
+            if BUILTIN_PRESETS[new_name:lower()] then
+                -- Un preset incluso ricarica sempre i suoi valori: salvarci sopra li perderebbe
+                status_msg = "Nome riservato: scegline un altro"
+                status_is_err = true
+            elseif new_name ~= "" then
+                SavePreset(new_name)
                 status_msg = "Preset salvato: " .. current_preset_name
                 status_is_err = false
             end
@@ -1493,7 +1517,7 @@ local function main_gui()
         elseif sel_count == 1 then
             info_str = "Audio rilevato (analisi continua attiva)"
         else
-            info_str = "Nessun audio rilevato (seleziona traccia o file)"
+            info_str = "Nessun item selezionato (seleziona un item audio)"
         end
         local iw, ih = gfx.measurestr(info_str)
         gfx.x = (gfx.w - iw) / 2
