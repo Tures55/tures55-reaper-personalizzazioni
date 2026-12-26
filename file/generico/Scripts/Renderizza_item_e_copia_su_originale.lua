@@ -17,8 +17,13 @@
 --   (evita di prendere file vecchi se il render fallisce)
 -- - Ripristina tutto dopo il rendering
 
+-- Testo sicuro dentro una stringa PowerShell tra apici singoli: apici raddoppiati e
+-- lettere accentate scritte come codice (os.execute e io.popen non passano l'UTF-8).
 local function ps_escape(s)
-  return (s:gsub("'", "''"))
+  s = s:gsub("'", "''")
+  return (s:gsub(utf8.charpattern, function(c)
+    if #c > 1 then return "'+[char]::ConvertFromUtf32(" .. utf8.codepoint(c) .. ")+'" end
+  end))
 end
 
 local function find_child_by_title(hwnd, pattern)
@@ -58,7 +63,7 @@ local function do_real_render()
   local hwnd
   local start = reaper.time_precise()
   while not hwnd and reaper.time_precise() - start < 2.0 do
-    hwnd = reaper.JS_Window_Find("Rendering su file", true)
+    hwnd = reaper.JS_Window_Find("Rendering su file", true) or reaper.JS_Window_Find("Render to File", true)
   end
   if not hwnd then
     reaper.MB("Impossibile trovare la finestra di rendering.", "Errore", 0)
@@ -78,7 +83,7 @@ local function do_real_render()
   local rstart = reaper.time_precise()
   while reaper.time_precise() - rstart < 1.0 do end
 
-  local cancel = find_child_by_title(hwnd, "^Annulla$")
+  local cancel = find_child_by_title(hwnd, "^Annulla$") or find_child_by_title(hwnd, "^Cancel$")
   if cancel then click_button(cancel) end
 end
 
@@ -100,7 +105,6 @@ local source_path = reaper.GetMediaSourceFileName(source, "")
 local source_folder = source_path:match("(.*[\\/])")
 local source_filename = source_path:match("([^\\/]+)$") or source_path
 local source_basename = source_filename:gsub("%.%w+$", "")
-local source_ext = source_filename:match("(%.%w+)$") or ".wav"
 
 if not source_folder or source_folder == "" then
   reaper.MB("Impossibile determinare la cartella del file sorgente.", "Errore", 0)
@@ -145,6 +149,10 @@ local retval, render_folder = reaper.GetSetProjectInfo_String(0, "RENDER_FILE", 
 if not retval or render_folder == "" then
   render_folder = reaper.GetProjectPath("")
 end
+-- Una cartella di rendering relativa parte da quella del progetto
+if render_folder ~= "" and not render_folder:match("^%a:") and not render_folder:match("^[\\/][\\/]") then
+  render_folder = reaper.GetProjectPath("") .. "\\" .. render_folder
+end
 if not render_folder or render_folder == "" then
   for i = 0, num_tracks - 1 do
     local tr = reaper.GetTrack(0, i)
@@ -177,17 +185,17 @@ end
 -- ============================================================
 local ps_cmd = string.format(
   'powershell -NoProfile -WindowStyle Hidden -Command "' ..
-  '$renderFolder = \'%s\'; $destFolder = \'%s\'; $baseName = \'%s\'; $ext = \'%s\'; $ts = %d; ' ..
-  '$cutoff = (Get-Date).AddSeconds(-((Get-Date) - [datetime]::new(1970,1,1,0,0,0,[DateTimeKind]::Utc).AddSeconds($ts)).TotalSeconds).AddSeconds(-5); ' ..
+  '$renderFolder = \'%s\'; $destFolder = \'%s\'; $baseName = \'%s\'; $ts = %d; ' ..
+  '$cutoff = [datetime]::new(1970,1,1,0,0,0,[DateTimeKind]::Utc).AddSeconds($ts - 5).ToLocalTime(); ' ..
   '$files = Get-ChildItem -LiteralPath $renderFolder -File | Where-Object { $_.LastWriteTime -ge $cutoff } | Sort-Object LastWriteTime -Descending; ' ..
   '$f = $files | Select-Object -First 1; ' ..
   'if (-not $f) { Write-Error \'Nessun file nuovo trovato\'; exit 1 }; ' ..
-  '$n = 1; ' ..
+  '$ext = $f.Extension; $n = 1; ' ..
   'do { $destName = \'{0}-{1:D3}{2}\' -f $baseName, $n, $ext; $destPath = Join-Path $destFolder $destName; $n++ } while (Test-Path -LiteralPath $destPath); ' ..
   'Copy-Item -LiteralPath $f.FullName -Destination $destPath; ' ..
-  'Write-Output $destPath' ..
+  '[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; Write-Output $destPath' ..
   '"',
-  ps_escape(render_folder), ps_escape(source_folder), ps_escape(source_basename), ps_escape(source_ext), timestamp_before)
+  ps_escape(render_folder), ps_escape(source_folder), ps_escape(source_basename), timestamp_before)
 
 local handle = io.popen(ps_cmd)
 local dest_path = handle and handle:read("*l") or nil

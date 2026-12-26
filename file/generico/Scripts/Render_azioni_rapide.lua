@@ -19,11 +19,21 @@
 -- FUNZIONI COMUNI
 -- ============================================================
 
--- Raddoppia gli apici singoli per un uso sicuro dentro stringhe
--- PowerShell tra apici singoli (i nomi progetto qui contengono spesso
--- apostrofi, es. "l'amore-002", che altrimenti romperebbero il comando).
+-- Testo sicuro dentro una stringa PowerShell tra apici singoli: apici raddoppiati e
+-- lettere accentate scritte come codice (os.execute e io.popen non passano l'UTF-8).
 local function ps_escape(s)
-  return (s:gsub("'", "''"))
+  s = s:gsub("'", "''")
+  return (s:gsub(utf8.charpattern, function(c)
+    if #c > 1 then return "'+[char]::ConvertFromUtf32(" .. utf8.codepoint(c) .. ")+'" end
+  end))
+end
+
+local function open_folder(folder)
+  if reaper.CF_ShellExecute then -- SWS: regge anche le lettere accentate
+    reaper.CF_ShellExecute((folder:gsub("/", "\\")))
+  else
+    os.execute(string.format('start "" explorer.exe "%s"', folder))
+  end
 end
 
 local function get_render_folder()
@@ -31,28 +41,31 @@ local function get_render_folder()
   if not retval or folder == "" then
     folder = reaper.GetProjectPath("")
   end
+  -- Una cartella di rendering relativa parte da quella del progetto
+  if folder ~= "" and not folder:match("^%a:") and not folder:match("^[\\/][\\/]") then
+    folder = reaper.GetProjectPath("") .. "\\" .. folder
+  end
   return folder
 end
 
 local function get_source_info()
   local sel_item = reaper.GetSelectedMediaItem(0, 0)
-  if not sel_item then return nil, nil, nil, "Seleziona prima un item (elemento audio) e riprova." end
+  if not sel_item then return nil, nil, "Seleziona prima un item (elemento audio) e riprova." end
 
   local take = reaper.GetActiveTake(sel_item)
-  if not take then return nil, nil, nil, "L'item selezionato non ha una take attiva." end
+  if not take then return nil, nil, "L'item selezionato non ha una take attiva." end
 
   local source = reaper.GetMediaItemTake_Source(take)
   local source_path = reaper.GetMediaSourceFileName(source, "")
   local source_folder = source_path:match("(.*[\\/])")
   local source_filename = source_path:match("([^\\/]+)$") or source_path
   local source_basename = source_filename:gsub("%.%w+$", "")
-  local source_ext = source_filename:match("(%.%w+)$") or ".wav"
 
   if not source_folder or source_folder == "" then
-    return nil, nil, nil, "Impossibile determinare la cartella del file sorgente."
+    return nil, nil, "Impossibile determinare la cartella del file sorgente."
   end
 
-  return source_folder, source_basename, source_ext, nil
+  return source_folder, source_basename, nil
 end
 
 -- ============================================================
@@ -96,7 +109,7 @@ local function do_real_render()
   local hwnd
   local start = reaper.time_precise()
   while not hwnd and reaper.time_precise() - start < 2.0 do
-    hwnd = reaper.JS_Window_Find("Rendering su file", true)
+    hwnd = reaper.JS_Window_Find("Rendering su file", true) or reaper.JS_Window_Find("Render to File", true)
   end
   if not hwnd then
     reaper.MB("Impossibile trovare la finestra di rendering.", "Errore", 0)
@@ -116,7 +129,7 @@ local function do_real_render()
   local rstart = reaper.time_precise()
   while reaper.time_precise() - rstart < 1.0 do end
 
-  local cancel = find_child_by_title(hwnd, "^Annulla$")
+  local cancel = find_child_by_title(hwnd, "^Annulla$") or find_child_by_title(hwnd, "^Cancel$")
   if cancel then click_button(cancel) end
 end
 
@@ -193,7 +206,7 @@ end
 local function find_rendered_file_ps(render_folder, timestamp_before)
   return string.format(
     '$folder = \'%s\'; $ts = %d; ' ..
-    '$cutoff = (Get-Date).AddSeconds(-((Get-Date) - [datetime]::new(1970,1,1,0,0,0,[DateTimeKind]::Utc).AddSeconds($ts)).TotalSeconds).AddSeconds(-5); ' ..
+    '$cutoff = [datetime]::new(1970,1,1,0,0,0,[DateTimeKind]::Utc).AddSeconds($ts - 5).ToLocalTime(); ' ..
     '$f = Get-ChildItem -LiteralPath $folder -File | Where-Object { $_.LastWriteTime -ge $cutoff } | Sort-Object LastWriteTime -Descending | Select-Object -First 1; ',
     ps_escape(render_folder), timestamp_before)
 end
@@ -207,21 +220,19 @@ local function action_open_render_folder()
     reaper.MB("Impossibile determinare la cartella di rendering.", "Errore", 0)
     return
   end
-  os.execute(string.format(
-    'start "" explorer.exe "%s"', folder))
+  open_folder(folder)
 end
 
 -- ============================================================
 -- AZIONE 2: Apri cartella file originale
 -- ============================================================
 local function action_open_source_folder()
-  local source_folder, _, _, err = get_source_info()
+  local source_folder, _, err = get_source_info()
   if not source_folder then
     reaper.MB(err or "Errore", "Errore", 0)
     return
   end
-  os.execute(string.format(
-    'start "" explorer.exe "%s"', source_folder))
+  open_folder(source_folder)
 end
 
 -- ============================================================
@@ -257,7 +268,7 @@ end
 -- AZIONE 4: Renderizza item e copia nella cartella di origine
 -- ============================================================
 local function action_render_and_copy_to_source()
-  local source_folder, source_basename, source_ext, err = get_source_info()
+  local source_folder, source_basename, err = get_source_info()
   if not source_folder then
     reaper.MB(err or "Errore", "Errore", 0)
     return
@@ -273,13 +284,13 @@ local function action_render_and_copy_to_source()
   local ps_cmd = 'powershell -NoProfile -WindowStyle Hidden -Command "' ..
     find_rendered_file_ps(render_folder, timestamp_before) ..
     'if (-not $f) { exit 1 }; ' ..
-    '$n = 1; ' ..
-    '$baseName = \'' .. ps_escape(source_basename) .. '\'; $ext = \'' .. ps_escape(source_ext) .. '\'; $destFolder = \'' .. ps_escape(source_folder) .. '\'; ' ..
+    '$ext = $f.Extension; $n = 1; ' ..
+    '$baseName = \'' .. ps_escape(source_basename) .. '\'; $destFolder = \'' .. ps_escape(source_folder) .. '\'; ' ..
     'do { $destName = \'{0}-{1:D3}{2}\' -f $baseName, $n, $ext; ' ..
     '$destPath = Join-Path $destFolder $destName; $n++ } ' ..
     'while (Test-Path -LiteralPath $destPath); ' ..
     'Copy-Item -LiteralPath $f.FullName -Destination $destPath; ' ..
-    'Write-Output $destPath"'
+    '[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; Write-Output $destPath"'
 
   local handle = io.popen(ps_cmd)
   local dest_path = handle and handle:read("*l") or nil

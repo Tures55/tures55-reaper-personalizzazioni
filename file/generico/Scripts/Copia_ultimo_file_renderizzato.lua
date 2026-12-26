@@ -2,10 +2,23 @@
 -- (per data di modifica) dalla cartella di rendering del progetto,
 -- cosi' puoi incollarlo (Ctrl+V) altrove come farebbe "Copia" in Esplora File.
 
+-- Testo sicuro dentro una stringa PowerShell tra apici singoli: apici raddoppiati e
+-- lettere accentate scritte come codice (os.execute e io.popen non passano l'UTF-8).
+local function ps_escape(s)
+  s = s:gsub("'", "''")
+  return (s:gsub(utf8.charpattern, function(c)
+    if #c > 1 then return "'+[char]::ConvertFromUtf32(" .. utf8.codepoint(c) .. ")+'" end
+  end))
+end
+
 local retval, folder = reaper.GetSetProjectInfo_String(0, "RENDER_FILE", "", false)
 
 if not retval or folder == "" then
   folder = reaper.GetProjectPath("")
+end
+-- Una cartella di rendering relativa parte da quella del progetto
+if folder ~= "" and not folder:match("^%a:") and not folder:match("^[\\/][\\/]") then
+  folder = reaper.GetProjectPath("") .. "\\" .. folder
 end
 
 if not folder or folder == "" then
@@ -14,8 +27,8 @@ if not folder or folder == "" then
 end
 
 local ps_cmd = string.format(
-  'powershell -NoProfile -WindowStyle Hidden -Command "$f = Get-ChildItem -LiteralPath \'%s\' -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1; if ($f) { Set-Clipboard -LiteralPath $f.FullName; exit 0 } else { exit 1 }"',
-  folder)
+  'powershell -NoProfile -WindowStyle Hidden -Command "$f = Get-ChildItem -LiteralPath (\'%s\') -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1; if ($f) { Set-Clipboard -LiteralPath $f.FullName; exit 0 } else { exit 1 }"',
+  ps_escape(folder))
 
 local ok = os.execute(ps_cmd)
 

@@ -17,6 +17,15 @@
 -- - Usa controllo TIMESTAMP per trovare solo file creati DOPO il render
 -- - Ripristina tutto dopo il rendering
 
+-- Testo sicuro dentro una stringa PowerShell tra apici singoli: apici raddoppiati e
+-- lettere accentate scritte come codice (os.execute e io.popen non passano l'UTF-8).
+local function ps_escape(s)
+  s = s:gsub("'", "''")
+  return (s:gsub(utf8.charpattern, function(c)
+    if #c > 1 then return "'+[char]::ConvertFromUtf32(" .. utf8.codepoint(c) .. ")+'" end
+  end))
+end
+
 local function find_child_by_title(hwnd, pattern)
   local ok, list = reaper.JS_Window_ListAllChild(hwnd)
   if not ok then return nil end
@@ -57,7 +66,7 @@ local function do_real_render()
   local hwnd
   local start = reaper.time_precise()
   while not hwnd and reaper.time_precise() - start < 2.0 do
-    hwnd = reaper.JS_Window_Find("Rendering su file", true)
+    hwnd = reaper.JS_Window_Find("Rendering su file", true) or reaper.JS_Window_Find("Render to File", true)
   end
   if not hwnd then
     reaper.MB("Impossibile trovare la finestra di rendering.", "Errore", 0)
@@ -77,7 +86,7 @@ local function do_real_render()
   local rstart = reaper.time_precise()
   while reaper.time_precise() - rstart < 1.0 do end
 
-  local cancel = find_child_by_title(hwnd, "^Annulla$")
+  local cancel = find_child_by_title(hwnd, "^Annulla$") or find_child_by_title(hwnd, "^Cancel$")
   if cancel then click_button(cancel) end
 end
 
@@ -147,6 +156,10 @@ local retval, folder = reaper.GetSetProjectInfo_String(0, "RENDER_FILE", "", fal
 if not retval or folder == "" then
   folder = reaper.GetProjectPath("")
 end
+-- Una cartella di rendering relativa parte da quella del progetto
+if folder ~= "" and not folder:match("^%a:") and not folder:match("^[\\/][\\/]") then
+  folder = reaper.GetProjectPath("") .. "\\" .. folder
+end
 if not folder or folder == "" then
   -- Ripristina prima di uscire
   if did_solo then
@@ -183,11 +196,11 @@ end
 local ps_cmd = string.format(
   'powershell -NoProfile -WindowStyle Hidden -Command "' ..
   '$folder = \'%s\'; $ts = %d; ' ..
-  '$cutoff = (Get-Date).AddSeconds(-((Get-Date) - [datetime]::new(1970,1,1,0,0,0,[DateTimeKind]::Utc).AddSeconds($ts)).TotalSeconds).AddSeconds(-5); ' ..
+  '$cutoff = [datetime]::new(1970,1,1,0,0,0,[DateTimeKind]::Utc).AddSeconds($ts - 5).ToLocalTime(); ' ..
   '$f = Get-ChildItem -LiteralPath $folder -File | Where-Object { $_.LastWriteTime -ge $cutoff } | Sort-Object LastWriteTime -Descending | Select-Object -First 1; ' ..
   'if ($f) { Set-Clipboard -LiteralPath $f.FullName; exit 0 } else { exit 1 }' ..
   '"',
-  folder, timestamp_before)
+  ps_escape(folder), timestamp_before)
 
 local ok = os.execute(ps_cmd)
 
