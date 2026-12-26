@@ -36,14 +36,21 @@ local function open_folder(folder)
   end
 end
 
+-- Cartella del progetto, da cui REAPER fa partire quella di rendering. Non basta GetProjectPath:
+-- da' la cartella delle registrazioni (di solito la sottocartella «Media»).
+local function project_folder()
+  local _, rpp = reaper.EnumProjects(-1, "")
+  return (rpp or ""):match("^(.*)[\\/]") or reaper.GetProjectPath("")
+end
+
 local function get_render_folder()
   local retval, folder = reaper.GetSetProjectInfo_String(0, "RENDER_FILE", "", false)
   if not retval or folder == "" then
-    folder = reaper.GetProjectPath("")
+    folder = project_folder()
   end
   -- Una cartella di rendering relativa parte da quella del progetto
   if folder ~= "" and not folder:match("^%a:") and not folder:match("^[\\/][\\/]") then
-    folder = reaper.GetProjectPath("") .. "\\" .. folder
+    folder = project_folder() .. "\\" .. folder
   end
   return folder
 end

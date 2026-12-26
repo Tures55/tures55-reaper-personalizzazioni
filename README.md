@@ -45,6 +45,10 @@ Se installi Voice dopo, basta rilanciare `installa.bat`.
 
 Prima di cambiare un file, l'installatore ne mette una copia in `Copie personalizzazioni\<data e ora>` dentro la cartella di REAPER. Si può rilanciare quante volte si vuole: non crea doppioni.
 
+### Aggiornare da una versione precedente
+Rilanciare `installa.bat` rimette anche barra, tasti e impostazioni del pacchetto, comprese quelle delle finestre delle pause (la copia di prima resta in `Copie personalizzazioni`).
+Se hai personalizzato REAPER e vuoi **solo gli script nuovi**: chiudi REAPER e copia i file di `file\generico\Scripts` nella cartella `Scripts` di REAPER (in REAPER: Opzioni › Mostra percorso risorse REAPER), sostituendo quelli che ci sono.
+
 ### Opzioni
 
 | Opzione | Cosa fa |

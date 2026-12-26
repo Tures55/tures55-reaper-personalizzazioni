@@ -26,6 +26,13 @@ local function ps_escape(s)
   end))
 end
 
+-- Cartella del progetto, da cui REAPER fa partire quella di rendering. Non basta GetProjectPath:
+-- da' la cartella delle registrazioni (di solito la sottocartella «Media»).
+local function project_folder()
+  local _, rpp = reaper.EnumProjects(-1, "")
+  return (rpp or ""):match("^(.*)[\\/]") or reaper.GetProjectPath("")
+end
+
 local function find_child_by_title(hwnd, pattern)
   local ok, list = reaper.JS_Window_ListAllChild(hwnd)
   if not ok then return nil end
@@ -147,11 +154,11 @@ end
 -- Salva la cartella di rendering attuale
 local retval, render_folder = reaper.GetSetProjectInfo_String(0, "RENDER_FILE", "", false)
 if not retval or render_folder == "" then
-  render_folder = reaper.GetProjectPath("")
+  render_folder = project_folder()
 end
 -- Una cartella di rendering relativa parte da quella del progetto
 if render_folder ~= "" and not render_folder:match("^%a:") and not render_folder:match("^[\\/][\\/]") then
-  render_folder = reaper.GetProjectPath("") .. "\\" .. render_folder
+  render_folder = project_folder() .. "\\" .. render_folder
 end
 if not render_folder or render_folder == "" then
   for i = 0, num_tracks - 1 do

@@ -43,6 +43,10 @@ If you install Voice later, just run `installa.bat` again.
 
 Before changing a file, the installer backs it up to `Copie personalizzazioni\<date and time>` inside the REAPER folder. It can be run again at any time: it creates no duplicates.
 
+### Updating from an earlier version
+Running `installa.bat` again also puts back the package's toolbar, shortcuts and settings, including those of the pause windows (your previous files stay in `Copie personalizzazioni`).
+If you have customised REAPER and want **only the new scripts**: close REAPER and copy the files from `file\generico\Scripts` into REAPER's `Scripts` folder (in REAPER: Options › Show REAPER resource path), replacing the existing ones.
+
 ### Options
 
 | Option | What it does |
