@@ -173,6 +173,14 @@ local function DrawProgressBar(current, total, label)
     gfx.update()
 end
 
+local function IsMeasurableAudio(it)
+    local take = reaper.GetActiveTake(it)
+    if not take or reaper.TakeIsMIDI(take) then return false end
+    local src = reaper.GetMediaItemTake_Source(take)
+    if not src then return false end
+    return not (reaper.CF_GetMediaSourceOnline and not reaper.CF_GetMediaSourceOnline(src))
+end
+
 local function ProcessSplitResult()
     local items = GetTargetItems()
     if #items == 0 then return 0, 0 end
@@ -189,8 +197,10 @@ local function ProcessSplitResult()
     local total = #items
     for idx, it in ipairs(items) do
         local len = reaper.GetMediaItemInfo_Value(it, "D_LENGTH")
-        local peak_db = reaper.NF_GetMediaItemMaxPeak and reaper.NF_GetMediaItemMaxPeak(it) or -150.0
-        local is_real_pause = (peak_db < peak_thresh_db) and (len >= min_pause_sec)
+        -- Item vuoti, MIDI o con il file offline danno -150 dB senza essere silenzio:
+        -- non sono misurabili, quindi non si toccano mai.
+        local is_real_pause = (len >= min_pause_sec) and IsMeasurableAudio(it)
+            and (reaper.NF_GetMediaItemMaxPeak(it) < peak_thresh_db)
         if is_real_pause then
             local pos = reaper.GetMediaItemInfo_Value(it, "D_POSITION")
             local track = reaper.GetMediaItem_Track(it)
@@ -217,7 +227,7 @@ end
 -- ============================================================================
 -- Azione Principale: applica Dynamic Split poi rimuove le pause vere (regioni)
 -- ============================================================================
-local status_msg = "Seleziona il blocco audio, regola i parametri, poi premi Applica."
+local status_msg = "Seleziona il blocco audio, regola i parametri, poi premi il pulsante 1."
 local status_is_err = false
 
 -- Il dialogo nativo "Taglio dinamico oggetto" NON e' modale in questa versione di
@@ -235,11 +245,18 @@ local function OpenSplitDialog()
     end
     PushParamsToReaper()
     reaper.Main_OnCommand(DYNAMIC_SPLIT_CMD, 0)
-    status_msg = "Dialogo aperto: scegli 'Dividi oggetti selezionati' e conferma dentro REAPER, poi premi 'Colora risultato' qui sotto."
+    status_msg = "Dialogo aperto: scegli 'Dividi oggetti selezionati' e conferma dentro REAPER, poi premi '2) RIMUOVI PAUSE' qui sotto."
     status_is_err = false
 end
 
 local function RunColorOnly()
+    if not reaper.NF_GetMediaItemMaxPeak then
+        -- Senza SWS il picco non si puo' misurare: ogni item sembrerebbe silenzio
+        -- e verrebbe cancellato, parlato compreso.
+        status_msg = "Serve l'estensione SWS per misurare le pause: nessun item toccato."
+        status_is_err = true
+        return
+    end
     reaper.Undo_BeginBlock()
     local pause_count, total = ProcessSplitResult()
     reaper.Undo_EndBlock("Speech Pause Splitter: pause rimosse + regioni create", -1)

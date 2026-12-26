@@ -167,11 +167,15 @@ local function RippleMarkersAfter(after_pos, delta, skip_idx)
         if retval == 0 then break end
         if not (isrgn and idx == skip_idx) and pos >= (after_pos - 0.0005) then
             table.insert(touched, { idx = idx, isrgn = isrgn, pos = pos, rgnend = rgnend, name = name, color = color })
+        elseif isrgn and idx ~= skip_idx and name ~= PAUSE_NAME and rgnend >= (after_pos - 0.0005) then
+            -- Regione che contiene la pausa (es. un capitolo): resta dov'e', ma la
+            -- sua fine segue il contenuto che si sposta.
+            table.insert(touched, { idx = idx, isrgn = true, pos = pos, rgnend = rgnend, name = name, color = color, only_end = true })
         end
         i = i + 1
     end
     for _, m in ipairs(touched) do
-        local new_pos = m.pos + delta
+        local new_pos = m.only_end and m.pos or (m.pos + delta)
         local new_end = m.isrgn and (m.rgnend + delta) or new_pos
         reaper.SetProjectMarker4(0, m.idx, m.isrgn, new_pos, new_end, m.name, m.color, 0)
     end
@@ -207,6 +211,7 @@ local function RecalculateFromGaps()
     -- Stesso motivo dello sfarfallio in ProcessSplitResult (Splitter): senza
     -- sospendere il ridisegno, ogni Delete/Add su tante regioni forza un
     -- repaint immediato del righello.
+    reaper.Undo_BeginBlock()
     reaper.PreventUIRefresh(1)
 
     -- Ripulisce le vecchie regioni-pausa (evita doppioni/regioni orfane rimaste
@@ -233,8 +238,9 @@ local function RecalculateFromGaps()
     local found = 0
     local _, track_name = reaper.GetTrackName(track)
     local total_checks = math.max(0, #items - 1)
+    local a_end = -math.huge -- fine piu' avanzata finora: un item corto dentro uno lungo non apre un vuoto
     for i = 1, #items - 1 do
-        local a_end = reaper.GetMediaItemInfo_Value(items[i], "D_POSITION") + reaper.GetMediaItemInfo_Value(items[i], "D_LENGTH")
+        a_end = math.max(a_end, reaper.GetMediaItemInfo_Value(items[i], "D_POSITION") + reaper.GetMediaItemInfo_Value(items[i], "D_LENGTH"))
         local b_pos = reaper.GetMediaItemInfo_Value(items[i + 1], "D_POSITION")
         if (b_pos - a_end) > MIN_GAP_SEC then
             reaper.AddProjectMarker2(0, true, a_end, b_pos, PAUSE_NAME, -1, PAUSE_COLOR)
@@ -247,6 +253,7 @@ local function RecalculateFromGaps()
 
     reaper.PreventUIRefresh(-1)
     reaper.UpdateTimeline()
+    reaper.Undo_EndBlock("Speech Pause Scaler: ricalcolo regioni pausa", -1)
     return found, track_name
 end
 
