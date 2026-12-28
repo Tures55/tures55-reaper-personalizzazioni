@@ -58,8 +58,14 @@ Se hai personalizzato REAPER e vuoi **solo gli script nuovi**: chiudi REAPER e c
 | `-SenzaEstensioni` | non installa SWS, ReaPack e js_ReaScriptAPI |
 | `-CartellaEstensioni <c>` | prende le estensioni da una cartella invece di scaricarle |
 | `-SenzaLingua`, `-SenzaTema` | lascia lingua o tema come sono |
+| `-SenzaConteggio` | spegne il conteggio anonimo dei computer (vedi sotto) |
 
 Esempio: `installa.bat -Risorse "D:\REAPER portatile" -SenzaTures55Voice`
+
+### Conteggio anonimo dei computer
+Una volta al giorno il programma scarica un file di pochi byte da GitHub: serve solo a contare quanti computer lo usano. Non manda nomi, codici o contenuti. Come per ogni scaricamento, GitHub vede l'indirizzo Internet; noi vediamo solo il totale.
+
+È acceso di serie. **Per spegnerlo** (o riaccenderlo): in REAPER, Azioni › Mostra elenco azioni, cerca «Conteggio», doppio clic su `Conteggio_anonimo.lua` e rispondi Sì. Oppure installa con `installa.bat -SenzaConteggio`. La scelta resta anche rilanciando l'installatore. Senza Internet il conteggio salta e basta.
 
 ### Cosa resta da fare a mano
 - Scheda audio (Opzioni › Preferenze › Dispositivo).
@@ -69,7 +75,7 @@ Esempio: `installa.bat -Risorse "D:\REAPER portatile" -SenzaTures55Voice`
 ## Cosa serve
 - **Windows 10 o 11** a 64 bit.
 - **REAPER 7** a 64 bit. Provato con la **7.86**.
-- Internet al primo avvio dell'installatore, per scaricare le estensioni (oppure `-CartellaEstensioni`).
+- Internet al primo avvio dell'installatore, per scaricare le estensioni (oppure `-CartellaEstensioni`). Dopo serve solo al conteggio anonimo, che si può spegnere.
 
 ## Che cosa c'è dentro
 Elenco completo in [INVENTARIO.md](INVENTARIO.md). In breve: `file\` (script, tema, icone, effetti), `config\` (azioni, barre, menu, mouse, impostazioni da unire), `installa.ps1`, e in `strumenti\` lo script che rifà il pacchetto dal proprio REAPER e una verifica.

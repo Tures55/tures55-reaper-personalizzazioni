@@ -5,6 +5,7 @@
 #   -SenzaEstensioni          non installa SWS, ReaPack e js_ReaScriptAPI
 #   -CartellaEstensioni <c>   prende le estensioni (.dll) da questa cartella invece di scaricarle
 #   -SenzaLingua / -SenzaTema non mette la lingua italiana / il tema (la lingua va messa in lingua\, vedi README)
+#   -SenzaConteggio           spegne il conteggio anonimo dei computer (vedi README); la scelta resta anche rilanciando
 # Prima di cambiare qualcosa fa una copia dei file in <Risorse>\Copie personalizzazioni\<data e ora>.
 
 param(
@@ -13,7 +14,8 @@ param(
     [switch]$SenzaEstensioni,
     [string]$CartellaEstensioni = '',
     [switch]$SenzaLingua,
-    [switch]$SenzaTema
+    [switch]$SenzaTema,
+    [switch]$SenzaConteggio
 )
 $ErrorActionPreference = 'Stop'
 $QUI = $PSScriptRoot
@@ -258,6 +260,13 @@ Unisci-Kb (Join-Path $QUI 'config\generico\reaper-kb.ini')
 Unisci-Menu (Join-Path $QUI 'config\generico\reaper-menu.ini')
 Unisci-Chiavi (Join-Path $Risorse 'reaper-mouse.ini') (Join-Path $QUI 'config\generico\reaper-mouse.ini')
 Unisci-Chiavi (Join-Path $Risorse 'reaper-extstate.ini') (Join-Path $QUI 'config\generico\reaper-extstate.ini')
+if ($SenzaConteggio) {
+    $f = Join-Path $Risorse 'reaper-extstate.ini'
+    $stato = Ini-Leggi (Leggi $f)
+    Ini-Imposta (Ini-Sezione $stato 'Tures55_Conteggio' -Crea) 'spento' '1'
+    Salva $f (Ini-Testo $stato)
+    Scrivi-Riga '  + conteggio anonimo dei computer: spento'
+}
 if (-not $SenzaTema) { Unisci-Chiavi (Join-Path $Risorse 'reaper-themeconfig.ini') (Join-Path $QUI 'config\generico\reaper-themeconfig.ini') }
 # REAPER.ini: senza tema/lingua toglie quelle chiavi dal frammento
 $frIni = Join-Path $QUI 'config\generico\REAPER.ini'

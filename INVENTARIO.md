@@ -12,6 +12,7 @@ Rispetto a un REAPER appena installato. Confronto fatto su una copia portable pu
 | Pannello_Promemoria.lua | tastino PERSONALE con i promemoria | automatico |
 | Auto_Unsolo_On_Left_Click.lua | clic sinistro toglie il Solo | automatico |
 | Ricorda_Dimensione_Finestre_Plugin.lua | ricorda posizione e misura delle finestre plugin | automatico |
+| Conteggio_anonimo.lua | conteggio anonimo dei computer; lanciato a mano lo spegne o lo riaccende | automatico + azione |
 | Solo_Traccia_E_Riproduzione.lua | tasto centrale: Solo + Play / Stop | mouse |
 | Render_azioni_rapide.lua | menu del pulsante Render viola | barra |
 | Renderizza_selezione_e_copia.lua | render della selezione + copia | menu item |
@@ -21,7 +22,7 @@ Rispetto a un REAPER appena installato. Confronto fatto su una copia portable pu
 | Gemini_SpeechPauseAdjuster / Report / Scaler / Splitter .lua | variante Gemini (griglia colorata) | griglie |
 
 ### Azioni e scorciatoie (`reaper-kb.ini`)
-- 18 script registrati come azioni (stessi codici `_RS…` di questo PC, così barre e menu funzionano).
+- 19 script registrati come azioni (stessi codici `_RS…` di questo PC, così barre e menu funzionano).
 - 2 azioni personalizzate: «Copia / Apri cartella ultimo file renderizzato», «Renderizza item selezionato e copia accanto all'originale».
 - Rotellina = scorrimento orizzontale, Alt+rotellina = zoom orizzontale (anche rotellina orizzontale).
 

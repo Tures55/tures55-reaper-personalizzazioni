@@ -52,10 +52,13 @@ $barraOra = Sezione (Leggi "$Risorse\reaper-menu.ini") 'Main toolbar'
 if (-not ($barraOra -match "^item_\d+=$voiceCmd")) {
     throw 'Nella barra principale di REAPER manca il pulsante di Tures55 Voice: non so dove finisce la barra generica. Pacchetto non toccato.'
 }
+# il conteggio anonimo vive solo nel pacchetto (in REAPER di questo PC puo' non esserci): si tiene quello che c'e'
+$conteggio = [IO.File]::ReadAllBytes("$F\generico\Scripts\Conteggio_anonimo.lua")
 if (Test-Path -LiteralPath $F) { Remove-Item -LiteralPath $F -Recurse -Force }
 if (Test-Path -LiteralPath $C) { Remove-Item -LiteralPath $C -Recurse -Force }
 
 foreach ($s in $scriptGenerici) { Copia "$Risorse\Scripts\$s" "$F\generico\Scripts\$s" }
+[IO.File]::WriteAllBytes("$F\generico\Scripts\Conteggio_anonimo.lua", $conteggio)
 
 # icone, tema, effetti JSFX, lingua
 Copia "$Risorse\Data\toolbar_icons\toolbar_render_menu_purple.png" "$F\generico\Data\toolbar_icons\toolbar_render_menu_purple.png"
@@ -94,6 +97,7 @@ foreach ($r in $kb) {
         } else { $kbGen.Add($r) }
     }
 }
+$kbGen.Add('SCR 4 0 RS7c0f4e1b92d85a36e07b41cd9f2836a50be1d774 "Custom: Conteggio_anonimo.lua" Conteggio_anonimo.lua')
 Scrivi "$C\generico\reaper-kb.ini" $kbGen
 Scrivi "$C\tures55voice\reaper-kb.ini" $kbVoice
 
@@ -185,7 +189,8 @@ Scrivi "$C\generico\__startup.lua" @(
     'personalizzazioni_avvia("Select_Menu_Button.lua")                  -- griglia SELECT / LEFT / RIGHT / ALL / P-WORD',
     'personalizzazioni_esegui("Ricorda_Dimensione_Finestre_Plugin.lua") -- ricorda posizione e misura delle finestre dei plugin',
     'personalizzazioni_avvia("Empty_Button_Grid.lua")                   -- griglia dei pulsanti colorati (Speech Pause Gemini)',
-    'personalizzazioni_avvia("Pannello_Promemoria.lua")                 -- tastino PERSONALE con i promemoria'
+    'personalizzazioni_avvia("Pannello_Promemoria.lua")                 -- tastino PERSONALE con i promemoria',
+    'personalizzazioni_esegui("Conteggio_anonimo.lua")                  -- conteggio anonimo dei computer (si spegne dall''azione con lo stesso nome)'
 )
 Scrivi "$C\tures55voice\__startup.lua" @(
     'local function t55_avvia(nome)',

@@ -56,6 +56,12 @@ If you have customised REAPER and want **only the new scripts**: close REAPER an
 | `-SenzaEstensioni` | does not install SWS, ReaPack and js_ReaScriptAPI |
 | `-CartellaEstensioni <f>` | takes the extensions from a folder instead of downloading them |
 | `-SenzaLingua`, `-SenzaTema` | keeps your language or theme |
+| `-SenzaConteggio` | turns off the anonymous computer count (see below) |
+
+### Anonymous computer count
+Once a day the program downloads a tiny file from GitHub, only to count how many computers use it. It sends no names, identifiers or content. As with any download, GitHub sees the Internet address; we only see the total.
+
+It is on by default. **To turn it off** (or on again): in REAPER, Actions › Show action list, search for "Conteggio", double-click `Conteggio_anonimo.lua` and answer Yes. Or install with `installa.bat -SenzaConteggio`. Your choice is kept when you run the installer again. Without Internet the count is simply skipped.
 
 ### Still to do by hand
 - Audio device (Options › Preferences › Device).
@@ -65,7 +71,7 @@ If you have customised REAPER and want **only the new scripts**: close REAPER an
 ## Requirements
 - **Windows 10 or 11**, 64-bit.
 - **REAPER 7**, 64-bit. Tested with **7.86**.
-- Internet the first time, to download the extensions (or use `-CartellaEstensioni`).
+- Internet the first time, to download the extensions (or use `-CartellaEstensioni`). After that it is only used by the anonymous count, which you can turn off.
 
 ## What's inside
 Full list in [INVENTARIO.md](INVENTARIO.md) (Italian). `file\` (scripts, theme, icons, effects), `config\` (actions, toolbars, menus, mouse, settings to merge), `installa.ps1`, and in `strumenti\` the script that rebuilds the package from your own REAPER plus a check script.

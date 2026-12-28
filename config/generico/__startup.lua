@@ -14,3 +14,4 @@ personalizzazioni_avvia("Select_Menu_Button.lua")                  -- griglia SE
 personalizzazioni_esegui("Ricorda_Dimensione_Finestre_Plugin.lua") -- ricorda posizione e misura delle finestre dei plugin
 personalizzazioni_avvia("Empty_Button_Grid.lua")                   -- griglia dei pulsanti colorati (Speech Pause Gemini)
 personalizzazioni_avvia("Pannello_Promemoria.lua")                 -- tastino PERSONALE con i promemoria
+personalizzazioni_esegui("Conteggio_anonimo.lua")                  -- conteggio anonimo dei computer (si spegne dall'azione con lo stesso nome)
